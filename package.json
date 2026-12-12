@@ -1,0 +1,36 @@
+{
+  "name": "a11y-mcp",
+  "version": "0.1.0",
+  "description": "A local MCP screen reader simulator for web accessibility experiments",
+  "private": true,
+  "license": "MIT",
+  "author": "Elur12",
+  "repository": "github:Elur12/a11y-mcp",
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.check.json",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "vitest run tests/unit",
+    "test:e2e": "pnpm build && vitest run tests/e2e --no-file-parallelism",
+    "start": "node dist/apps/mcp/index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.5.0",
+    "electron": "45.7.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@modelcontextprotocol/client": "2.5.0",
+    "@types/node": "24.19.5",
+    "playwright-core": "1.66.0",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}
