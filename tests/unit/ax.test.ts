@@ -17,6 +17,151 @@ function root(...children: string[]): AXNode {
 }
 
 describe("Chromium AX projection", () => {
+  it("keeps group ancestry across transparent wrappers in flat reading order", () => {
+    const tree = snapshot(
+      [
+        root("main"),
+        node("main", "main", "", ["article", "empty"]),
+        node("article", "article", "News", ["box"]),
+        node("box", "generic", "", ["group"]),
+        node("group", "group", "Highlights", ["ignored", "quote"]),
+        { ...node("ignored", "none", "", ["list"]), ignored: true },
+        node("list", "list", "", ["item"]),
+        node("item", "listitem", "", ["photo"]),
+        node("photo", "image", "Lake"),
+        node("quote", "blockquote", "", ["message"]),
+        node("message", "StaticText", "Enjoy!"),
+        node("empty", "navigation", "Empty"),
+      ],
+      7,
+    );
+    expect(tree.items.map(({ id, parent, container }) => [id, parent, !!container])).toEqual([
+      ["7:main", undefined, true],
+      ["7:article", "7:main", true],
+      ["7:group", "7:article", true],
+      ["7:list", "7:group", true],
+      ["7:item", "7:list", true],
+      ["7:photo", "7:item", false],
+      ["7:quote", "7:group", true],
+      ["7:message", "7:quote", false],
+      ["7:empty", "7:main", false],
+    ]);
+  });
+
+  it("ties inline links to their paragraph and accepts only exact text box splits", () => {
+    const tree = snapshot(
+      [
+        root("first", "second"),
+        node("first", "paragraph", "", ["text", "link", "end"]),
+        node("text", "StaticText", "Before wrapping ", ["a", "b"]),
+        node("a", "InlineTextBox", "Before "),
+        node("b", "InlineTextBox", "wrapping "),
+        node("link", "link", "Read", ["caption"]),
+        node("caption", "StaticText", "Read"),
+        node("end", "StaticText", " now."),
+        node("second", "paragraph", "", ["mismatch"]),
+        node("mismatch", "StaticText", "Other paragraph", ["x", "y"]),
+        node("x", "InlineTextBox", "Other "),
+        node("y", "InlineTextBox", "private"),
+      ],
+      3,
+    );
+    expect(tree.items.map(({ paragraph }) => paragraph)).toEqual([
+      "3:first",
+      "3:first",
+      "3:first",
+      "3:second",
+    ]);
+    expect(tree.items[0]?.lines).toEqual(["Before ", "wrapping"]);
+    expect(tree.items.at(-1)?.lines).toBeUndefined();
+    expect(JSON.stringify(tree.items)).not.toContain("private");
+  });
+
+  it.each(["table", "grid", "treegrid"])("exposes rows and cells in a %s once", (role) => {
+    const tree = snapshot(
+      [
+        root("t"),
+        node("t", role, "Travel", ["rows"]),
+        node("rows", "rowgroup", "", ["row"]),
+        node("row", "row", "Stops City North", ["header", "place", "cell", "empty"]),
+        node("header", "columnheader", "Stops", ["s"]),
+        node("s", "StaticText", "Stops"),
+        node("place", "rowheader", "City", ["c"]),
+        node("c", "StaticText", "City"),
+        node("cell", role === "table" ? "cell" : "gridcell", "North", ["n"]),
+        node("n", "StaticText", "North"),
+        node("empty", "cell"),
+      ],
+      4,
+    );
+    expect(tree.items.map(({ name, parent }) => [name, parent])).toEqual([
+      ["Travel", undefined],
+      ["", "4:t"],
+      ["Stops", "4:row"],
+      ["City", "4:row"],
+      ["North", "4:row"],
+      ["", "4:row"],
+    ]);
+  });
+
+  it("does not repeat interactive cells or leak values in computed row and cell names", () => {
+    const tree = snapshot(
+      [
+        root("live"),
+        node("live", "status", "", ["grid"]),
+        node("grid", "grid", "Code", ["row"]),
+        node("row", "row", "Index private Next", ["edit", "visit"]),
+        node("edit", "gridcell", "Index private", ["label", "wrap"]),
+        node("label", "StaticText", "Index"),
+        node("wrap", "generic", "", ["input"]),
+        { ...node("input", "textbox", "City", ["value"]), value: { value: "private" } },
+        node("value", "StaticText", "private"),
+        node("visit", "gridcell", "Next", ["link"]),
+        node("link", "link", "Next", ["text"]),
+        node("text", "StaticText", "Next"),
+      ],
+      2,
+    );
+    expect(tree.items.map(({ name }) => name)).toEqual([
+      "Code",
+      "",
+      "",
+      "Index",
+      "City",
+      "",
+      "Next",
+    ]);
+    expect(tree.items.at(-1)?.parent).toBe("2:visit");
+    expect(tree.live.get("2:live")).toBe("Code Index City Next");
+  });
+
+  it("keeps explicit labels on editable cells while hiding their computed contents", () => {
+    const tree = snapshot(
+      [
+        root("row"),
+        node("row", "row", "", ["named", "unnamed"]),
+        {
+          ...node("named", "gridcell"),
+          name: {
+            value: "Town",
+            sources: [
+              { type: "attribute", value: { value: "Town" } },
+              { type: "contents", value: { value: "private" }, superseded: true },
+            ],
+          },
+          properties: [property("editable", "richtext")],
+        },
+        {
+          ...node("unnamed", "gridcell", "private"),
+          properties: [property("editable", "richtext")],
+        },
+      ],
+      1,
+    );
+    expect(tree.items.map(({ name }) => name)).toEqual(["", "Town", ""]);
+    expect(JSON.stringify(tree.items)).not.toContain("private");
+  });
+
   it("limits deeply nested trees and rejects ambiguous focus", () => {
     const tree = snapshot(
       [

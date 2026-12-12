@@ -1,8 +1,11 @@
+import { cells, landmarks, tables } from "../roles.js";
+
 // The subset of Accessibility.getFullAXTree used by the reader.
 type AXValue = {
   type?: string;
   value?: unknown;
   relatedNodes?: { backendDOMNodeId: number }[];
+  sources?: { type: string; value?: AXValue; superseded?: boolean }[];
 };
 
 export type AXNode = {
@@ -26,6 +29,10 @@ export type Item = {
   description: string;
   invalid: boolean;
   disabled: boolean;
+  parent?: string;
+  container?: boolean;
+  paragraph?: string;
+  lines?: string[];
   level?: number;
   checked?: string;
   expanded?: boolean;
@@ -56,13 +63,16 @@ const namedByContents = new Set([
   "option",
   "menuitem",
 ]);
-const landmarks = new Set([
-  "main",
-  "banner",
-  "navigation",
-  "contentinfo",
-  "search",
-  "complementary",
+const groups = new Set([
+  ...landmarks,
+  ...tables,
+  ...cells,
+  "group",
+  "list",
+  "listitem",
+  "article",
+  "blockquote",
+  "row",
 ]);
 
 function text(item?: AXValue): string {
@@ -72,6 +82,54 @@ function text(item?: AXValue): string {
 function property(node: AXNode, key: string) {
   return node.properties?.find((p) => p.name === key)?.value;
 }
+
+// Keep only break positions that reproduce the accessible name exactly.
+function textLines(node: AXNode, name: string, index: Map<string, AXNode>) {
+  if (!node.childIds || node.childIds.length < 2) return;
+  const lines: string[] = [];
+  for (const id of node.childIds) {
+    const box = index.get(id);
+    if (box?.ignored || text(box?.role) !== "InlineTextBox" || typeof box?.name?.value !== "string")
+      return;
+    lines.push(box.name.value);
+  }
+  lines[0] = lines[0]?.trimStart() ?? "";
+  lines[lines.length - 1] = lines.at(-1)?.trimEnd() ?? "";
+  return lines.join("") === name ? lines : undefined;
+}
+
+// A computed name may concatenate every cell in a row or even an input's current
+// value. Mark ancestors once so mixed cells can be read through their children.
+function contentAncestors(nodes: AXNode[]) {
+  const parents = new Map<string, string>();
+  const mixed = new Set<string>();
+  const editable = new Set<string>();
+  for (const node of nodes) {
+    for (const child of node.childIds ?? []) parents.set(child, node.nodeId);
+  }
+  function mark(key: string, set: Set<string>) {
+    let parent = parents.get(key);
+    while (parent && !set.has(parent)) {
+      set.add(parent);
+      parent = parents.get(parent);
+    }
+  }
+  for (const node of nodes) {
+    if (node.ignored) continue;
+    const role = text(node.role);
+    const field = fields.has(role) || property(node, "editable")?.value;
+    if (field) mark(node.nodeId, editable);
+    if (field || groups.has(role) || namedByContents.has(role)) mark(node.nodeId, mixed);
+  }
+  return { mixed, editable };
+}
+
+type Context = {
+  muted?: boolean;
+  parent?: Item;
+  paragraph?: string;
+  region?: string[];
+};
 
 export function snapshot(nodes: AXNode[], generation: number): Snapshot {
   const result: Snapshot = { items: [], focus: null, live: new Map(), limited: false };
@@ -87,6 +145,7 @@ export function snapshot(nodes: AXNode[], generation: number): Snapshot {
   }
 
   const index = new Map(nodes.map((node) => [node.nodeId, node]));
+  const { mixed, editable } = contentAncestors(nodes);
   const labels = new Set<number>();
   for (const node of nodes) {
     if (node.ignored || !text(node.name)) continue;
@@ -99,7 +158,7 @@ export function snapshot(nodes: AXNode[], generation: number): Snapshot {
   const focused: string[] = [];
 
   // CDP returns a flat list, often breadth-first. Only childIds establish reading order.
-  function visit(key: string, muted: boolean, region?: string[], depth = 1) {
+  function visit(key: string, context: Context, depth = 1) {
     const node = index.get(key);
     // A site can construct arbitrarily deep trees even with scripts alone.
     if (!node || visited.has(key) || depth > 512) {
@@ -117,14 +176,24 @@ export function snapshot(nodes: AXNode[], generation: number): Snapshot {
       return;
     }
     if (node.ignored) {
-      for (const child of node.childIds ?? []) visit(child, muted, region, depth + 1);
+      for (const child of node.childIds ?? []) visit(child, context, depth + 1);
       return;
     }
     if (role === "InlineTextBox") return;
 
+    const { muted, region } = context;
+    let parent = context.parent;
     const id = `${generation}:${key}`;
-    const name = text(node.name);
+    const paragraph = role === "paragraph" ? id : context.paragraph;
     const prop = (key: string) => property(node, key)?.value;
+    const aggregate =
+      role === "row" ||
+      (cells.has(role) && (mixed.has(key) || prop("editable"))) ||
+      (namedByContents.has(role) && (editable.has(key) || prop("editable")));
+    const explicit = node.name?.sources?.some(
+      (s) => !s.superseded && s.type === "attribute" && s.value,
+    );
+    const name = aggregate && !explicit ? "" : text(node.name);
     const mode = prop("live");
     const isLive =
       mode === "polite" ||
@@ -139,8 +208,8 @@ export function snapshot(nodes: AXNode[], generation: number): Snapshot {
       role === "StaticText" ||
       fields.has(role) ||
       namedByContents.has(role) ||
-      landmarks.has(role) ||
-      (name && ["image", "img", "form", "region"].includes(role))
+      (groups.has(role) && (name || (role !== "form" && role !== "region"))) ||
+      (name && (role === "image" || role === "img"))
     ) {
       const invalid = prop("invalid");
       const level = prop("level");
@@ -148,10 +217,13 @@ export function snapshot(nodes: AXNode[], generation: number): Snapshot {
       const expanded = prop("expanded");
       const pressed = prop("pressed");
       const selected = prop("selected");
-      result.items.push({
+      const item: Item = {
         id,
         role,
         name,
+        parent: parent?.id,
+        paragraph,
+        lines: role === "StaticText" ? textLines(node, name, index) : undefined,
         description: text(node.description),
         invalid:
           invalid === true || invalid === "true" || invalid === "grammar" || invalid === "spelling",
@@ -163,7 +235,10 @@ export function snapshot(nodes: AXNode[], generation: number): Snapshot {
         pressed: pressed === undefined ? undefined : String(pressed),
         selected: typeof selected === "boolean" ? selected : undefined,
         required: prop("required") === true,
-      });
+      };
+      if (parent) parent.container = true;
+      result.items.push(item);
+      if (groups.has(role)) parent = item;
       if (isFocused) focused.push(id);
       if (name) phrases?.push(name);
     }
@@ -171,11 +246,12 @@ export function snapshot(nodes: AXNode[], generation: number): Snapshot {
     // Chromium repeats input values as descendants even if AXNode.value is omitted.
     if (!fields.has(role) && !prop("editable")) {
       const label =
-        role === "LabelText" &&
+        (role === "LabelText" || role === "caption" || role === "Legend") &&
         node.backendDOMNodeId !== undefined &&
         labels.has(node.backendDOMNodeId);
-      const hideText = muted || label || namedByContents.has(role);
-      for (const child of node.childIds ?? []) visit(child, hideText, phrases, depth + 1);
+      const hideText = muted || label || (!!name && (namedByContents.has(role) || cells.has(role)));
+      const childContext = { muted: hideText, parent, paragraph, region: phrases };
+      for (const child of node.childIds ?? []) visit(child, childContext, depth + 1);
     }
     if (isLive && !prop("busy")) {
       const message = phrases?.join(" ") || name;
@@ -183,7 +259,7 @@ export function snapshot(nodes: AXNode[], generation: number): Snapshot {
     }
   }
 
-  for (const child of root.childIds ?? []) visit(child, false);
+  for (const child of root.childIds ?? []) visit(child, {});
   if (focused.length === 1) result.focus = focused[0] ?? null;
   return result;
 }
