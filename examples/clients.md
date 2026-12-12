@@ -1,0 +1,60 @@
+# Connecting the desktop app
+
+Run `pnpm build` first. Use an absolute path, quoted as one argument. The Node
+process stays on stdio and opens a window only on `reader_start`. If Node is
+missing from the client's PATH, use the absolute path to the Node 24 executable.
+
+Use only one configuration per name. Remove the old entry to switch launch
+arguments. Start a fresh conversation so the agent has no previous observations.
+Keep other browsing and source tools out of the reader task.
+
+## Codex
+
+From the repository root in macOS Terminal or Windows PowerShell, run
+
+```sh
+codex mcp add a11y -- node "$PWD/dist/apps/mcp/index.js" --demo b --mode test
+codex mcp get a11y
+```
+
+To unregister the server, run `codex mcp remove a11y`.
+
+## Claude Code
+
+```sh
+claude mcp add --transport stdio a11y -- node "$PWD/dist/apps/mcp/index.js" --demo b --mode test
+```
+
+To unregister the local entry, run `claude mcp remove a11y` from the same directory.
+
+## OpenCode
+
+Merge the following entry into the project's `opencode.json`. Replace the
+example path with the path of your checkout. Forward slashes also work in
+Windows paths such as `C:/work/a11y-mcp/dist/apps/mcp/index.js`.
+
+```json
+{
+  "mcp": {
+    "a11y": {
+      "type": "local",
+      "command": ["node", "/absolute/path/a11y-mcp/dist/apps/mcp/index.js", "--demo", "b", "--mode", "test"],
+      "enabled": true
+    }
+  }
+}
+```
+
+Set `enabled` to `false` or remove the entry to disconnect.
+
+## Checks
+
+| Environment | Evidence |
+| --- | --- |
+| macOS 26.7.3 arm64, Node 24.22.3, Electron 45.7.0 / Chromium 156.0.8078.129 | SDK client and server 2.5.0 over stdio, all four demo variants, local origin tests, public GitHub page with external resources |
+| GitHub Actions macOS and Windows | [Build, unit tests, Chrome AX and real Electron over stdio](https://github.com/Elur12/a11y-mcp/actions/workflows/ci.yml) |
+| Codex CLI 0.177.1 on macOS | Registration, inspection and removal in a temporary configuration with a Cyrillic path |
+| Agent through an SDK client on macOS | [One independent demo and handoff](../prompts/validation.md) |
+| Codex, Claude Code and OpenCode as end-user clients | Full chat flow and cancellation in these clients remain unverified |
+
+No comparison with native VoiceOver or NVDA has been recorded.
