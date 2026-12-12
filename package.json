@@ -18,6 +18,7 @@
     "format": "biome check --write .",
     "test": "vitest run tests/unit",
     "test:e2e": "pnpm build && vitest run tests/e2e --no-file-parallelism",
+    "demo": "pnpm build && node examples/demo.mjs",
     "start": "node dist/apps/mcp/index.js"
   },
   "dependencies": {
