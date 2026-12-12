@@ -1,5 +1,10 @@
 import type { Item, Snapshot } from "../chromium/ax.js";
-import { catalog, keys, type Operation } from "../commands/index.js";
+import { catalog, keys, type Operation, validParams } from "../commands/index.js";
+import { controls } from "../roles.js";
+import { sameItem } from "./items.js";
+import { Groups, QuickNav, Search } from "./navigation.js";
+import { Rotor } from "./rotor.js";
+import { TextReader } from "./text.js";
 
 export type Outcome = {
   result: string;
@@ -31,21 +36,20 @@ const roles: Record<string, string> = {
   image: "изображение",
   img: "изображение",
   region: "область",
+  group: "группа",
+  list: "список",
+  listitem: "пункт списка",
+  article: "статья",
+  blockquote: "цитата",
+  table: "таблица",
+  grid: "сетка",
+  treegrid: "древовидная таблица",
+  row: "строка",
+  cell: "ячейка",
+  gridcell: "ячейка сетки",
+  rowheader: "заголовок строки",
+  columnheader: "заголовок столбца",
 };
-
-const controls = new Set([
-  "textbox",
-  "searchbox",
-  "combobox",
-  "spinbutton",
-  "button",
-  "checkbox",
-  "radio",
-  "switch",
-  "tab",
-  "menuitem",
-  "option",
-]);
 
 function describe(item: Item): string {
   if (item.role === "StaticText") return item.name;
@@ -105,7 +109,15 @@ export class Reader {
   private cursor: Item | undefined;
   private last = "";
 
+  private readonly groups: Groups;
+  private readonly rotor = new Rotor();
+  private readonly text = new TextReader();
+  private readonly search = new Search();
+  private readonly quickNav = new QuickNav();
+  private reading?: { through?: Item };
+
   constructor(private tree: Snapshot) {
+    this.groups = new Groups(tree.items);
     this.cursor = this.focused() ?? tree.items[0];
   }
 
@@ -114,13 +126,7 @@ export class Reader {
   }
 
   hasFocus(target: Item) {
-    const active = this.focused();
-    return (
-      active?.id === target.id &&
-      active.backend === target.backend &&
-      active.role === target.role &&
-      active.name === target.name
-    );
+    return sameItem(this.focused(), target);
   }
 
   private announce(result: string, speech: string[]): Outcome {
@@ -128,49 +134,107 @@ export class Reader {
     return { result, speech };
   }
 
+  private move(item: Item, result = "moved") {
+    this.cursor = item;
+    this.text.reset();
+    return this.announce(result, [describe(item)]);
+  }
+
+  private sequence(command: string, cursor: Item, items: Item[]): Outcome {
+    if (command === "read.stop") {
+      if (!this.reading) return silent("not_reading");
+      this.reading = undefined;
+      return silent("stopped");
+    }
+    if (command !== "read.continue") {
+      this.reading = command === "read.fromStart" ? { through: cursor } : {};
+    } else if (!this.reading) {
+      return silent("not_reading");
+    }
+    const index =
+      command === "read.fromStart"
+        ? 0
+        : items.indexOf(cursor) + (command === "read.continue" ? 1 : 0);
+    const { through } = this.reading;
+    const end = through ? items.findIndex((item) => sameItem(item, through)) : items.length - 1;
+    const target = items[index];
+    if (!target || index > end) {
+      this.reading = undefined;
+      return silent(end < 0 ? "reading_interrupted" : "end_of_group");
+    }
+    return this.move(target, "read");
+  }
+
+  private navigate(subject: string, step: number, query?: string, level?: number) {
+    if (!this.cursor) return silent("cursor_lost");
+    const stops = subject === "item" ? this.groups.stops : this.groups.items;
+    const items = stops.includes(this.cursor) ? stops : this.groups.items;
+    const target = this.search.find(items, this.cursor, subject, step, query, level);
+    return target ? this.move(target) : silent(subject === "item" ? "end_of_group" : "not_found");
+  }
+
   perform(op: Operation): Outcome {
     const command = catalog.find((entry) => entry.id === op.command);
     if (!command) return silent("unsupported_command");
-    if (!op.command.startsWith("keyboard.") && op.params.key !== undefined)
-      return silent("invalid_params");
-
-    if (command.group === "keyboard") return input(op, this.cursor, this.tree.focus);
+    if (!validParams(op)) return silent("invalid_params");
     if (op.command === "speech.repeat")
       return this.last ? this.announce("repeated", [this.last]) : silent("not_found");
+    const items = this.groups.items;
+    if (command.group === "rotor") {
+      this.reading = undefined;
+      const preview = this.rotor.perform(op.command, op.params, items, this.cursor, describe);
+      if (preview.move) return this.move(preview.move);
+      return this.announce(preview.result, preview.speech);
+    }
+    if (this.rotor.active) return silent("rotor_active");
+
+    if (["read.fromCursor", "read.fromStart", "read.continue", "read.stop"].includes(op.command)) {
+      return this.cursor ? this.sequence(op.command, this.cursor, items) : silent("cursor_lost");
+    }
+    if (!["read.cursor", "read.focus"].includes(op.command)) this.reading = undefined;
+    if (command.group === "quickNav") {
+      const action = this.quickNav.perform(op.command, op.params.key);
+      if ("subject" in action)
+        return this.navigate(action.subject, action.step, undefined, action.level);
+      if ("command" in action) return this.perform({ command: action.command, params: {} });
+      return this.announce(action.result, action.speech);
+    }
+    if (command.group === "keyboard") return input(op, this.cursor, this.tree.focus);
     if (op.command === "item.first" || op.command === "item.last") {
-      const item = this.tree.items.at(op.command === "item.first" ? 0 : -1);
-      if (!item) return silent("not_found");
-      this.cursor = item;
-      return this.announce("moved", [describe(item)]);
+      const item = this.groups.stops.at(op.command === "item.first" ? 0 : -1);
+      return item ? this.move(item) : silent("not_found");
     }
     if (op.command === "read.focus" || op.command === "cursor.toFocus") {
       const focused = this.focused();
       if (!focused) return silent("focus_unavailable");
       if (op.command === "cursor.toFocus") {
-        this.cursor = focused;
-        return this.announce("moved", [describe(focused)]);
+        if (!items.includes(focused)) this.groups.reset();
+        return this.move(focused);
       }
       this.cursor ??= focused;
       return this.announce("read", [describe(focused)]);
     }
     if (!this.cursor) return silent("cursor_lost");
     if (op.command === "read.cursor") return this.announce("read", [describe(this.cursor)]);
-
-    const [, role] = op.command.split(".");
-    const step = op.command.endsWith(".next") ? 1 : -1;
-    const items = this.tree.items;
-    for (let i = items.indexOf(this.cursor) + step; i >= 0 && i < items.length; i += step) {
-      const item = items[i];
-      if (!item) break;
-      if (
-        op.command.startsWith("find.") &&
-        !(role === "control" ? controls.has(item.role) : item.role === role)
-      )
-        continue;
-      this.cursor = item;
-      return this.announce("moved", [describe(item)]);
+    if (command.group === "groups") {
+      const enter = op.command === "group.enter";
+      const target = enter
+        ? this.groups.enter(this.cursor)
+        : this.groups.exit(op.command === "group.exitAll");
+      return target ? this.move(target) : silent(enter ? "not_a_group" : "not_in_group");
     }
-    return silent(command.boundary);
+    if (command.group === "text") {
+      const read = this.text.perform(op.command, items, this.cursor);
+      if (read.move) this.cursor = read.move;
+      return this.announce(read.result, read.speech);
+    }
+    const [, role] = op.command.split(".");
+    const step = op.command.endsWith(".previous") ? -1 : 1;
+    return this.navigate(
+      op.command.startsWith("item.") ? "item" : (role ?? ""),
+      step,
+      op.params.query,
+    );
   }
 
   refresh(next: Snapshot): Outcome {
@@ -182,13 +246,12 @@ export class Reader {
     let result = "unchanged";
 
     // A replacement may have the same location or AX id. Require an explicit recovery.
-    if (
-      old &&
-      (!current ||
-        current.role !== old.role ||
-        current.name !== old.name ||
-        current.backend !== old.backend)
-    ) {
+    const validGroup = this.groups.refresh(next.items, current);
+    if (old && (!sameItem(current, old) || !validGroup)) {
+      this.groups.reset();
+      if (!validGroup) this.rotor.reset();
+      this.text.reset();
+      this.reading = undefined;
       this.cursor = undefined;
       result = "cursor_lost";
     } else if (!previous.items.length && next.items.length) {
@@ -197,6 +260,14 @@ export class Reader {
       result = "cursor_restored";
     } else if (previous.focus !== next.focus) {
       const focused = this.focused();
+      if (focused) {
+        this.reading = undefined;
+        this.text.reset();
+        if (!this.groups.items.includes(focused)) {
+          this.groups.reset();
+          this.rotor.reset();
+        }
+      }
       this.cursor = focused ?? current;
       if (focused) speech.push(describe(focused));
       result = "focus_changed";

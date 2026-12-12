@@ -108,7 +108,11 @@ export class Controller {
       const run = this.run;
       if (!run || step.runId !== run.runId) return result("disconnected");
       const { expectedStep, actionId, command, params } = step;
-      const signature = JSON.stringify([expectedStep, command, params.key]);
+      const signature = JSON.stringify([
+        expectedStep,
+        command,
+        Object.entries(params).sort(([a], [b]) => a.localeCompare(b)),
+      ]);
       const prior = run.actions.get(actionId);
       if (prior)
         return prior.signature === signature ? prior.reply : result("action_conflict", run);

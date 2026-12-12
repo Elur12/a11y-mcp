@@ -1,25 +1,13 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { BrowserWindow } from "electron";
 import { type Item, snapshot } from "../../packages/chromium/ax.js";
-import { catalog, type Operation } from "../../packages/commands/index.js";
+import { type Operation, requiresInput } from "../../packages/commands/index.js";
 import type { Announcement, Launch, Observation } from "../../packages/protocol.js";
 import { type Outcome, Reader } from "../../packages/reader/index.js";
+import { redact } from "../../packages/reader/privacy.js";
 
 const keyCodes = { Tab: 9, Enter: 13, Space: 32, End: 35 };
 const current = { command: "read.cursor", params: {} };
-
-// Limit what crosses the IPC boundary. Arbitrary natural language may still be sensitive.
-function redact(text: string) {
-  return text
-    .replace(/https?:\/\/[^\s]+/gi, "[URL]")
-    .replace(
-      /\b(bearer\s+|(?:access[_-]?token|password|api[_-]?key|secret|token)\s*[:=]\s*)\S+/gi,
-      "[скрыто]",
-    )
-    .replace(/\b[a-z0-9_-]{32,}\b/gi, "[скрыто]")
-    .replace(/\s+/gu, " ")
-    .trim();
-}
 
 export class Driver {
   private reader!: Reader;
@@ -82,7 +70,7 @@ export class Driver {
 
   private record(outcome: Outcome) {
     for (const phrase of outcome.speech.slice(0, 12)) {
-      const text = redact(phrase);
+      const text = redact(phrase).replace(/\s+/gu, " ").trim();
       if (text.length > 1000) this.limits.add("speech_truncated");
       this.events.push({ event: ++this.sequence, text: text.slice(0, 1000), origin: "site" });
     }
@@ -198,7 +186,7 @@ export class Driver {
 
   async step(operation: Operation) {
     const after = this.sequence;
-    const keyboard = catalog.some((c) => c.id === operation.command && c.group === "keyboard");
+    const keyboard = requiresInput(operation);
     if (keyboard && this.config.mode !== "test") return this.reply("permission_denied", after);
     const change = await this.update();
     if (change === "document_changed" || change === "cursor_restored")

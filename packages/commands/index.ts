@@ -1,17 +1,91 @@
+import { arrowActions, quickKeys, singleKeys } from "./quick-nav.js";
+
 export const profile = "vo-web-ru@1";
 export const keys = ["Tab", "Shift+Tab", "Enter", "Space", "End"] as const;
 
-export type Operation = { command: string; params: { key?: string } };
+export const groups = [
+  "navigation",
+  "reading",
+  "keyboard",
+  "groups",
+  "rotor",
+  "quickNav",
+  "text",
+  "search",
+] as const;
+export const categories = [
+  "headings",
+  "links",
+  "landmarks",
+  "controls",
+  "tables",
+  "lists",
+  "images",
+] as const;
+type Group = (typeof groups)[number];
+type Params = {
+  key?: string;
+  category?: string;
+  direction?: string;
+  query?: string;
+  level?: number;
+};
+export type Operation = { command: string; params: Params };
+
+export function requiresInput({ command, params }: Operation) {
+  return (
+    catalog.some((c) => c.id === command && c.group === "keyboard") ||
+    (command === "quickNav.key" && arrowActions.get(params.key ?? "") === "item.activate")
+  );
+}
+
+export function validParams({ command, params }: Operation) {
+  const given = Object.entries(params)
+    .filter(([, value]) => value !== undefined)
+    .map(([key]) => key);
+  const only = (...keys: string[]) => given.every((key) => keys.includes(key));
+  const { category, direction, key, query, level } = params;
+  if (category !== undefined && !categories.some((value) => value === category)) return false;
+  if (direction !== undefined && !["next", "previous"].includes(direction)) return false;
+  if (query !== undefined && query.length > 100) return false;
+  switch (command) {
+    case "quickNav.key":
+    case "keyboard.typeFixture":
+    case "keyboard.press":
+      return only("key") && !!key;
+    case "rotor.open":
+      return only("category");
+    case "rotor.category":
+      return only("category", "direction") && given.length === 1;
+    case "rotor.item":
+      return only("direction") && !!direction;
+    case "rotor.filter":
+      return (
+        only("query", "level") &&
+        given.length > 0 &&
+        (level === undefined || (Number.isInteger(level) && level >= 1 && level <= 6))
+      );
+    case "find.text":
+      return only("query") && !!query?.trim();
+    default:
+      return !given.length;
+  }
+}
 
 const guide = "https://support.apple.com/guide/voiceover/";
 const navigation = `${guide}navigation-commands-cpvokys04/10/mac/27`;
+const quick = `${guide}quick-nav-vo27943/mac`;
+const rotor = `${guide}voiceover-rotor-mchlp2719/mac`;
+const text = `${guide}text-commands-cpvokys06/10/mac/27`;
+const search = `${guide}cpvokys08/10/mac/27`;
+const web = `${guide}vo27972/mac`;
 const orientation = `${guide}cpvokys03/10/mac/27`;
 const keyboard = "https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/";
 
 function entry(
   id: string,
   keys: string[],
-  group: string,
+  group: Group,
   description: string,
   source: string,
   boundary: string,
@@ -39,6 +113,23 @@ function directions(subject: string, shortcut?: string) {
   });
 }
 
+function textCommands(unit: string, current: string, next?: string, previous?: string) {
+  return [
+    ["current", current],
+    ["next", next],
+    ["previous", previous],
+  ].map(([direction, key]) =>
+    entry(
+      `text.${unit}.${direction}`,
+      key ? [`VO+${key}`] : [],
+      "text",
+      `Read the ${direction} ${unit} in accessible text. Field values are excluded.`,
+      text,
+      direction === "current" ? "not_found" : "end_of_group",
+    ),
+  );
+}
+
 export const catalog = [
   ...directions("item"),
   ...directions("control", "J"),
@@ -48,7 +139,7 @@ export const catalog = [
     "item.first",
     ["VO+Home"],
     "navigation",
-    "Move to the first readable item of this document. Can recover a lost cursor.",
+    "Move to the first readable item in the current scope. Can recover a lost cursor.",
     navigation,
     "not_found",
   ),
@@ -56,7 +147,7 @@ export const catalog = [
     "item.last",
     ["VO+End"],
     "navigation",
-    "Move to the last readable item of this document. Can recover a lost cursor.",
+    "Move to the last readable item in the current scope. Can recover a lost cursor.",
     navigation,
     "not_found",
   ),
@@ -91,6 +182,178 @@ export const catalog = [
     "Repeat the last phrase without moving.",
     `${guide}vo2725/mac`,
     "not_found",
+  ),
+  ...directions("sameLevelHeading", "M"),
+  ...directions("graphic", "G"),
+  ...directions("list", "X"),
+  ...directions("table", "T"),
+  ...directions("blockquote", "Q"),
+  ...directions("sameType", "S"),
+  ...directions("differentType", "D"),
+  entry(
+    "group.enter",
+    ["VO+Shift+Down"],
+    "groups",
+    "Enter the container at the cursor. Restrict reading and searches to its contents.",
+    navigation,
+    "not_a_group",
+  ),
+  entry(
+    "group.exit",
+    ["VO+Shift+Up"],
+    "groups",
+    "Leave one interaction level and read its container.",
+    navigation,
+    "not_in_group",
+  ),
+  entry(
+    "group.exitAll",
+    ["VO+Shift+Esc"],
+    "groups",
+    "Leave all entered groups and return to the outermost container.",
+    navigation,
+    "not_in_group",
+  ),
+  entry(
+    "rotor.open",
+    ["VO+U"],
+    "rotor",
+    `Preview one item without moving. Optional params.category defaults to headings. Categories include ${categories.join(", ")}. Select or cancel to close.`,
+    rotor,
+    "not_found",
+  ),
+  entry(
+    "rotor.category",
+    ["Left", "Right"],
+    "rotor",
+    "Change category using params.category or params.direction (next or previous). Clears filters.",
+    rotor,
+    "not_found",
+  ),
+  entry(
+    "rotor.item",
+    ["Up", "Down"],
+    "rotor",
+    "Preview a result with params.direction (next or previous).",
+    rotor,
+    "end_of_group",
+  ),
+  entry(
+    "rotor.filter",
+    [],
+    "rotor",
+    "Replace filters with params.query (name substring), params.level (headings 1–6), or both. Empty query clears filters.",
+    rotor,
+    "not_found",
+  ),
+  entry(
+    "rotor.select",
+    ["Return"],
+    "rotor",
+    "Move the virtual cursor to the announced choice and close. Does not focus or activate.",
+    rotor,
+    "rotor_item_lost",
+  ),
+  entry(
+    "rotor.cancel",
+    ["Esc"],
+    "rotor",
+    "Close the rotor without selecting.",
+    rotor,
+    "rotor_closed",
+  ),
+  entry(
+    "quickNav.single",
+    ["VO+Q"],
+    "quickNav",
+    "Toggle single-key Quick Nav (initially off). Use quickNav.key for virtual navigation.",
+    quick,
+    "cursor_lost",
+  ),
+  entry(
+    "quickNav.arrows",
+    ["VO+Shift+Q"],
+    "quickNav",
+    "Toggle arrow-key Quick Nav (initially off). Its category starts at headings.",
+    quick,
+    "cursor_lost",
+  ),
+  entry(
+    "quickNav.key",
+    quickKeys,
+    "quickNav",
+    `Pass params.key. ${[...singleKeys].map(([key, target]) => `${key} for ${target}`).join(", ")}. Lowercase moves forward, uppercase backward. 1–6 and !@#$%^ find heading levels. Left/Right move. Left+Up/Right+Up change category, Up/Down navigate. Right+Down enters, Left+Down exits. Down+Up activates in test mode only.`,
+    quick,
+    "quick_nav_off",
+  ),
+  ...textCommands("character", "C"),
+  ...textCommands("word", "W", "Right", "Left"),
+  entry(
+    "text.word.spell",
+    ["VO+W+W"],
+    "text",
+    "Spell the current word one character at a time.",
+    text,
+    "not_found",
+  ),
+  ...textCommands("sentence", "S", "Command+PageDown", "Command+PageUp"),
+  ...textCommands("line", "L", "Down", "Up"),
+  ...textCommands("paragraph", "P", "Shift+PageDown", "Shift+PageUp"),
+  entry(
+    "find.text",
+    ["VO+F"],
+    "search",
+    "Set params.query to a nonempty substring. Search accessible names from the current item, including it.",
+    search,
+    "not_found",
+  ),
+  entry(
+    "find.text.next",
+    ["VO+G"],
+    "search",
+    "Find the next item matching the last text search.",
+    search,
+    "not_found",
+  ),
+  entry(
+    "find.text.previous",
+    ["VO+Shift+G"],
+    "search",
+    "Find the previous item matching the last text search.",
+    search,
+    "not_found",
+  ),
+  entry(
+    "read.fromCursor",
+    ["VO+A"],
+    "reading",
+    "Begin reading from here to the end of the current scope. Request each following phrase with read.continue.",
+    web,
+    "cursor_lost",
+  ),
+  entry(
+    "read.fromStart",
+    ["VO+B"],
+    "reading",
+    "Begin at the start of this scope and read up to this item with read.continue.",
+    web,
+    "cursor_lost",
+  ),
+  entry(
+    "read.continue",
+    [],
+    "reading",
+    "Read one more item. Playbacks stop on navigation, focus change or read.stop.",
+    web,
+    "end_of_group",
+  ),
+  entry(
+    "read.stop",
+    [],
+    "reading",
+    "Stop sequential reading, leaving the cursor at the last item read.",
+    web,
+    "not_reading",
   ),
   entry(
     "focus.toCursor",
@@ -127,12 +390,18 @@ export const catalog = [
 ];
 
 export function searchCommands(query: string, group?: string) {
-  const term = query.toLowerCase().replace(/\s*[-+]\s*/g, "+");
-  return catalog.filter(
-    (command) =>
-      (!group || group === command.group) &&
-      [command.id, ...command.keys, command.description].some((field) =>
-        field.toLowerCase().includes(term),
-      ),
+  const term = query
+    .trim()
+    .toLowerCase()
+    .replace(/\s*[-+]\s*/g, "+");
+  const matches = catalog.filter((command) => !group || group === command.group);
+  const exact = matches.filter((command) =>
+    [command.id, ...command.keys].some((field) => field.toLowerCase() === term),
+  );
+  if (exact.length) return exact;
+  return matches.filter((command) =>
+    [command.id, ...command.keys, command.description].some((field) =>
+      field.toLowerCase().includes(term),
+    ),
   );
 }

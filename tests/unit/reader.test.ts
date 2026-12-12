@@ -28,9 +28,9 @@ const field = item("textbox", "Почтовый индекс");
 const button = item("button", "Проверить");
 const hint = item("StaticText", "Введите шесть цифр");
 
-it("provides unique operation IDs and shortcuts with sources", () => {
+it("provides unique operation IDs and context-specific shortcuts with sources", () => {
   const ids = catalog.map(({ id }) => id);
-  const shortcuts = catalog.flatMap(({ keys }) => keys);
+  const shortcuts = catalog.flatMap(({ group, keys }) => keys.map((key) => `${group}:${key}`));
   expect(new Set(ids).size).toBe(ids.length);
   expect(new Set(shortcuts).size).toBe(shortcuts.length);
   expect(catalog.find(({ id }) => id === "keyboard.press")?.keys).toEqual(keys);
@@ -233,4 +233,175 @@ it("reports a new position before a delayed autofocus can receive input", () => 
   expect(reader.hasFocus({ ...delayed, backend: 102 })).toBe(false);
   reader.refresh(tree([delayed]));
   expect(reader.hasFocus(delayed)).toBe(false);
+});
+
+describe("interaction scopes", () => {
+  const section = item("group", "Поездки", { container: true });
+  const list = item("list", "Маршруты", { parent: section.id, container: true });
+  const one = item("link", "Москва", { parent: list.id });
+  const more = item("link", "Ещё", { parent: section.id, id: "more" });
+  const items = [section, list, one, more, button];
+
+  it("steps over nested groups until entered, with search, rotor and text scoped to the group", () => {
+    const reader = new Reader(tree(items));
+    const run = (command: string) => reader.perform(op(command));
+    expect(run("group.exit").result).toBe("not_in_group");
+    expect(run("group.enter").speech).toEqual(["Маршруты, список"]);
+    expect(run("item.next").speech).toEqual(["Ещё, ссылка"]);
+    expect(run("group.enter").result).toBe("not_a_group");
+    expect(run("item.previous").speech).toEqual(["Маршруты, список"]);
+    run("group.enter");
+    reader.refresh(tree(items.map((value) => ({ ...value }))));
+    expect(run("item.next").result).toBe("end_of_group");
+    expect(run("text.word.next").result).toBe("end_of_group");
+    expect(run("find.link.next").result).toBe("not_found");
+    expect(reader.perform({ command: "rotor.open", params: { category: "links" } }).speech).toEqual(
+      ["Ссылки, 1 из 1, Москва, ссылка"],
+    );
+    expect(run("item.activate").result).toBe("rotor_active");
+    expect(run("rotor.cancel").result).toBe("cancelled");
+    expect(run("group.exitAll").speech).toEqual(["Поездки, группа"]);
+    expect(run("find.control.next").speech).toEqual(["Проверить, кнопка"]);
+  });
+
+  it("rejects a replaced parent even when the child still matches", () => {
+    const reader = new Reader(tree(items));
+    reader.perform(op("group.enter"));
+    expect(reader.refresh(tree([{ ...section, backend: 2 }, ...items.slice(1)])).result).toBe(
+      "cursor_lost",
+    );
+    expect(reader.perform(op("read.cursor")).result).toBe("cursor_lost");
+    expect(reader.perform(op("item.last")).speech).toEqual(["Проверить, кнопка"]);
+  });
+
+  it("leaves a group if focus moves outside and cancels its preview", () => {
+    const reader = new Reader(tree(items));
+    reader.perform(op("group.enter"));
+    reader.perform({ command: "rotor.open", params: { category: "links" } });
+    expect(reader.refresh(tree(items, button)).result).toBe("focus_changed");
+    expect(reader.perform(op("rotor.select")).result).toBe("rotor_closed");
+    expect(reader.perform(op("read.cursor")).speech).toEqual(["Проверить, кнопка"]);
+    expect(reader.perform(op("group.exit")).result).toBe("not_in_group");
+  });
+});
+
+describe("Quick Nav and search", () => {
+  const title = item("heading", "Дорога", { level: 1 });
+  const low = item("heading", "Планы на год", { level: 2, id: "low" });
+  const next = item("heading", "Большая дорога", { level: 1, id: "next" });
+  const link = item("link", "Условия");
+  const items = [field, title, low, next, button, link];
+
+  it("distinguishes letter case and heading levels without sending text to the focused field", () => {
+    const reader = new Reader(tree(items, field));
+    const key = (value: string) => reader.perform(op("quickNav.key", value));
+    expect(key("b")).toEqual({ result: "quick_nav_off", speech: [] });
+    expect(reader.perform(op("quickNav.single")).result).toBe("enabled");
+    expect(key("Right").result).toBe("quick_nav_off");
+    expect(key("b")).toEqual({ result: "moved", speech: ["Проверить, кнопка"] });
+    expect(key("l").speech).toEqual(["Условия, ссылка"]);
+    expect(key("B").speech).toEqual(["Проверить, кнопка"]);
+    expect(key("@").speech).toEqual(["Планы на год, заголовок, уровень 2"]);
+    expect(key("!").speech).toEqual(["Дорога, заголовок, уровень 1"]);
+    expect(key("2").speech).toEqual(["Планы на год, заголовок, уровень 2"]);
+    expect(key("1").speech).toEqual(["Большая дорога, заголовок, уровень 1"]);
+    expect(key("1").result).toBe("not_found");
+    expect(key("Enter").result).toBe("unsupported_action");
+    expect(reader.perform(op("read.focus")).speech).toEqual(["Почтовый индекс, текстовое поле"]);
+    expect(reader.perform(op("quickNav.single")).result).toBe("disabled");
+    expect(key("b").input).toBeUndefined();
+  });
+
+  it("cycles arrow categories, moves through the text and resets offsets on navigation", () => {
+    const reader = new Reader(tree(items));
+    const key = (value: string) => reader.perform(op("quickNav.key", value));
+    reader.perform(op("quickNav.arrows"));
+    expect(key("b").result).toBe("quick_nav_off");
+    expect(key("Down").speech).toEqual(["Дорога, заголовок, уровень 1"]);
+    expect(key("Right+Up").speech).toEqual(["Ссылки"]);
+    expect(key("Down").speech).toEqual(["Условия, ссылка"]);
+    expect(key("Left+Up").speech).toEqual(["Заголовки"]);
+    expect(key("Up").speech).toEqual(["Большая дорога, заголовок, уровень 1"]);
+    for (const name of ["Абзацы", "Предложения", "Строки", "Слова"]) {
+      expect(key("Left+Up").speech).toEqual([name]);
+    }
+    expect(key("Down").speech).toEqual(["дорога"]);
+    reader.refresh(tree(items.map((x) => ({ ...x }))));
+    expect(reader.perform(op("text.word.current")).speech).toEqual(["дорога"]);
+    key("Left");
+    key("Right");
+    expect(reader.perform(op("text.word.current")).speech).toEqual(["Большая"]);
+  });
+
+  it("uses the current heading level and finds redacted names in both directions", () => {
+    const secret = item("StaticText", "Мой token=unspoken");
+    const reader = new Reader(tree([...items, secret]));
+    const run = (command: string) => reader.perform(op(command));
+    expect(run("find.sameLevelHeading.next").result).toBe("not_found");
+    run("find.heading.next");
+    expect(run("find.sameLevelHeading.next").speech).toEqual([
+      "Большая дорога, заголовок, уровень 1",
+    ]);
+    expect(run("find.sameLevelHeading.previous").speech).toEqual(["Дорога, заголовок, уровень 1"]);
+    const find = (query: string) => reader.perform({ command: "find.text", params: { query } });
+    expect(find("ДоРоГа").speech).toEqual(["Дорога, заголовок, уровень 1"]);
+    expect(run("find.text.next").speech).toEqual(["Большая дорога, заголовок, уровень 1"]);
+    expect(run("find.text.previous").speech).toEqual(["Дорога, заголовок, уровень 1"]);
+    expect(find("unspoken").result).toBe("not_found");
+    expect(find(" ").result).toBe("invalid_params");
+  });
+
+  it.each([
+    ["list", "list"],
+    ["graphic", "image"],
+    ["table", "treegrid"],
+    ["blockquote", "blockquote"],
+  ])("searches for %s in both directions", (subject, role) => {
+    const reader = new Reader(tree([field, item(role, "Цель"), button]));
+    expect(reader.perform(op(`find.${subject}.next`)).speech[0]).toContain("Цель");
+    reader.perform(op("item.last"));
+    expect(reader.perform(op(`find.${subject}.previous`)).speech[0]).toContain("Цель");
+  });
+});
+
+it("reads one item per step and respects the original stop position, interruptions and cancellation", () => {
+  const items = [field, hint, button];
+  const reader = new Reader(tree(items));
+  const run = (command: string) => reader.perform(op(command));
+  run("item.next");
+  expect(run("read.fromStart").speech).toEqual(["Почтовый индекс, текстовое поле"]);
+  expect(run("speech.repeat").speech).toEqual(["Почтовый индекс, текстовое поле"]);
+  expect(run("read.continue").speech).toEqual([hint.name]);
+  expect(run("read.continue").result).toBe("end_of_group");
+  expect(run("read.fromCursor").speech).toEqual([hint.name]);
+  expect(run("read.continue").speech).toEqual(["Проверить, кнопка"]);
+  expect(run("read.stop").result).toBe("stopped");
+  expect(run("read.continue").result).toBe("not_reading");
+  run("read.fromStart");
+  reader.refresh(tree([field, hint, { ...button, name: "Другая кнопка" }]));
+  expect(run("read.continue").result).toBe("reading_interrupted");
+  run("read.fromCursor");
+  run("item.next");
+  expect(run("read.continue").result).toBe("not_reading");
+});
+
+it("limits parameters to the chosen command and discovers shortcuts in context", () => {
+  const reader = new Reader(tree([button], button));
+  for (const operation of [
+    { command: "item.activate", params: { query: "x" } },
+    { command: "quickNav.key", params: { key: "Down+Up", level: 1 } },
+    { command: "rotor.open", params: { category: "unknown" } },
+    { command: "rotor.item", params: {} },
+    { command: "rotor.category", params: { category: "links", direction: "next" } },
+    { command: "read.cursor", params: { key: "Tab" } },
+  ])
+    expect(reader.perform(operation)).toEqual({ result: "invalid_params", speech: [] });
+  expect(searchCommands("VO-Right").map((command) => command.id)).toEqual([
+    "item.next",
+    "text.word.next",
+  ]);
+  expect(searchCommands("VO-Right", "text").map((command) => command.id)).toEqual([
+    "text.word.next",
+  ]);
+  expect(searchCommands("b").map((command) => command.id)).toEqual(["quickNav.key"]);
 });
