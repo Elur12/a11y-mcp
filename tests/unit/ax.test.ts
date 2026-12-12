@@ -156,3 +156,24 @@ describe("Chromium AX projection", () => {
     expect(second).toMatchObject({ checked: "mixed", disabled: true });
   });
 });
+
+it("distinguishes a skipped frame and passes explicitly reported control states", () => {
+  const tree = snapshot(
+    [
+      root("frame", "toggle", "field", "choice"),
+      node("frame", "Iframe"),
+      {
+        ...node("toggle", "button", "Menu"),
+        properties: [property("expanded", false), property("pressed", "mixed")],
+      },
+      { ...node("field", "textbox", "City"), properties: [property("required", true)] },
+      { ...node("choice", "option", "North"), properties: [property("selected", true)] },
+    ],
+    1,
+  );
+  expect([...(tree.skipped ?? [])]).toEqual(["frame_skipped"]);
+  expect(tree.items[0]).toMatchObject({ expanded: false, pressed: "mixed" });
+  expect(tree.items[1]?.required).toBe(true);
+  expect(tree.items[2]?.selected).toBe(true);
+  expect(tree.items[2]?.expanded).toBeUndefined();
+});

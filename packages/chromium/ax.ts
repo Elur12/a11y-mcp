@@ -28,6 +28,10 @@ export type Item = {
   disabled: boolean;
   level?: number;
   checked?: string;
+  expanded?: boolean;
+  pressed?: string;
+  selected?: boolean;
+  required?: boolean;
   backend?: number;
 };
 
@@ -36,6 +40,7 @@ export type Snapshot = {
   focus: string | null;
   live: Map<string, string>;
   limited: boolean;
+  skipped?: Set<"frame_skipped" | "dialog_skipped" | "incomplete_tree">;
 };
 
 const boundaries = new Set(["Iframe", "IframePresentational", "iframe", "dialog", "alertdialog"]);
@@ -70,8 +75,16 @@ function property(node: AXNode, key: string) {
 
 export function snapshot(nodes: AXNode[], generation: number): Snapshot {
   const result: Snapshot = { items: [], focus: null, live: new Map(), limited: false };
+  function skip(reason: "frame_skipped" | "dialog_skipped" | "incomplete_tree") {
+    result.limited = true;
+    result.skipped ??= new Set();
+    result.skipped.add(reason);
+  }
   const root = nodes.find((node) => !node.parentId && text(node.role) === "RootWebArea");
-  if (!root) return { ...result, limited: true };
+  if (!root) {
+    skip("incomplete_tree");
+    return result;
+  }
 
   const index = new Map(nodes.map((node) => [node.nodeId, node]));
   const labels = new Set<number>();
@@ -90,7 +103,7 @@ export function snapshot(nodes: AXNode[], generation: number): Snapshot {
     const node = index.get(key);
     // A site can construct arbitrarily deep trees even with scripts alone.
     if (!node || visited.has(key) || depth > 512) {
-      result.limited = true;
+      skip("incomplete_tree");
       return;
     }
     visited.add(key);
@@ -100,7 +113,7 @@ export function snapshot(nodes: AXNode[], generation: number): Snapshot {
       role === "RootWebArea" ||
       (node.frameId && root?.frameId && node.frameId !== root.frameId)
     ) {
-      result.limited = true;
+      skip(role === "dialog" || role === "alertdialog" ? "dialog_skipped" : "frame_skipped");
       return;
     }
     if (node.ignored) {
@@ -132,6 +145,9 @@ export function snapshot(nodes: AXNode[], generation: number): Snapshot {
       const invalid = prop("invalid");
       const level = prop("level");
       const checked = prop("checked");
+      const expanded = prop("expanded");
+      const pressed = prop("pressed");
+      const selected = prop("selected");
       result.items.push({
         id,
         role,
@@ -143,6 +159,10 @@ export function snapshot(nodes: AXNode[], generation: number): Snapshot {
         backend: node.backendDOMNodeId,
         level: typeof level === "number" ? level : undefined,
         checked: checked === undefined ? undefined : String(checked),
+        expanded: typeof expanded === "boolean" ? expanded : undefined,
+        pressed: pressed === undefined ? undefined : String(pressed),
+        selected: typeof selected === "boolean" ? selected : undefined,
+        required: prop("required") === true,
       });
       if (isFocused) focused.push(id);
       if (name) phrases?.push(name);
