@@ -38,6 +38,7 @@ function result(code: string, run?: Run): Output {
 export class Controller {
   private run?: Run;
   private queue = Promise.resolve();
+  private closing = Promise.resolve();
   private shuttingDown = false;
   constructor(private config: Launch) {}
 
@@ -75,6 +76,8 @@ export class Controller {
   start(signal: AbortSignal) {
     return this.serialize(signal, async () => {
       if (this.run) return result("already_running", this.run);
+      await this.closing;
+      if (signal.aborted || this.shuttingDown) return result("disconnected");
       const config = this.config;
       let policy: Policy | undefined;
       try {
@@ -85,10 +88,7 @@ export class Controller {
       if (signal.aborted || this.shuttingDown) return result("disconnected");
       const runId = randomUUID();
       const window = desktop(policy, () => {
-        if (this.run?.runId === runId) {
-          clearTimeout(this.run.expiry);
-          this.run = undefined;
-        }
+        if (this.run?.runId === runId) void this.stop();
       });
       const run: Run = {
         runId,
@@ -135,12 +135,14 @@ export class Controller {
     return result("finished", run);
   }
 
-  private async stop() {
+  private stop() {
     const run = this.run;
+    if (!run) return this.closing;
+    // Revoke access immediately. Restart and shutdown must still await profile cleanup.
     this.run = undefined;
-    if (!run) return;
     clearTimeout(run.expiry);
-    await run.window.close();
+    this.closing = run.window.close();
+    return this.closing;
   }
 
   async shutdown() {

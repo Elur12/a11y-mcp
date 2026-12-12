@@ -71,7 +71,9 @@ export function desktop(policy: Policy | undefined, onEnd: () => void) {
     return new Promise((resolve) => {
       const timer = setTimeout(
         () => {
-          pending?.({ result: "timeout", announcements: [], limitations: [] });
+          // A normal listen timeout comes from a responsive renderer and keeps the run alive.
+          const result = request.kind === "listen" ? "disconnected" : "timeout";
+          pending?.({ result, announcements: [], limitations: [] });
           void close();
         },
         request.kind === "open" ? 15000 : 5000,
