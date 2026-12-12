@@ -112,6 +112,10 @@ export async function openWindow(
   page.debugger.attach("1.3");
   page.debugger.on("detach", () => app.exit());
   await page.debugger.sendCommand("Accessibility.enable");
+  // Keep the page active while the user is in their chat. Input still checks DOM and AX focus.
+  if (config.mode === "test") {
+    await page.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+  }
   await page.debugger.sendCommand("Page.enable");
   await page.debugger.sendCommand("Page.setInterceptFileChooserDialog", { enabled: true });
   await win.loadURL(config.url);
