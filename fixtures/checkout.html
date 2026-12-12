@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Проверка доставки</title>
+    <link rel="icon" href="data:," />
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100svh;
+        display: grid;
+        place-items: center;
+        padding: 1.25rem;
+        background: #f3f5f2;
+        color: #152f29;
+        font: 1rem/1.5 system-ui, sans-serif;
+      }
+      main {
+        width: min(100%, 29rem);
+        overflow: hidden;
+        background: white;
+        border: 1px solid #dce3db;
+        border-radius: 1.5rem;
+        box-shadow: 0 1rem 3rem #142f2810;
+      }
+      .route { display: block; width: 100%; background: #d7eddf; }
+      form { padding: clamp(1.25rem, 5vw, 2.5rem); }
+      h1 { margin: 0; font-size: clamp(1.5rem, 5vw, 2rem); line-height: 1.15; letter-spacing: -.035em; }
+      p { margin: .6rem 0 1.75rem; color: #49615a; }
+      label { display: block; font-size: .9375rem; font-weight: 600; }
+      input, button {
+        width: 100%;
+        border-radius: .75rem;
+        font: inherit;
+        color: inherit;
+        padding: .8rem 1rem;
+      }
+      input { margin-top: .5rem; border: 1px solid #74877e; }
+      input:focus, button:focus-visible { outline: 3px solid #1265cb; outline-offset: 3px; }
+      button {
+        margin-top: 1.5rem;
+        background: #105941;
+        color: white;
+        border: 1px solid transparent;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:hover { background: #0c4332; }
+      #error, #success { margin: .75rem 0 0; font-weight: 500; }
+      #error { color: #aa2215; }
+      #success { color: #105941; }
+      #success:empty { margin: 0; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <svg class="route" viewBox="0 0 460 148" aria-hidden="true" focusable="false">
+        <path fill="#c1e1cf" d="M0 0h110L0 110zM460 44v104H313z" />
+        <g fill="none" stroke="#f1faf3" stroke-width="8">
+          <path d="M-20 130 141-20M33 170 243-15M320-30 470 110M284 172 480 36" />
+          <path d="m-20 22 174 145M98-18l201 182" />
+        </g>
+        <path d="M-8 71C88 71 69 119 141 119S288 53 375 73s57 42 100 42"
+          fill="none" stroke="#247557" stroke-width="3" stroke-linecap="round" stroke-dasharray="5 8" />
+        <path fill="#105941" d="M375 76s-20-19-20-33a20 20 0 0 1 40 0c0 14-20 33-20 33" />
+        <circle cx="375" cy="43" r="7" fill="white" />
+        <path fill="#8ac4a4" d="m170 99 59-25 82 32-59 24h-22z" />
+        <path fill="#ffb365" d="m170 46 60-25 60 25-60 25z" />
+        <path fill="#ff8b45" d="m170 46 60 25v59l-60-25z" />
+        <path fill="#d65d2a" d="m290 46-60 25v59l60-25z" />
+        <path fill="#ffefd1" d="m194 36 13-5.5 60 25V77l-13 5.5V61z" />
+        <path fill="white" d="m180 75 28 12v18l-28-12z" />
+        <path stroke="#152f29" stroke-width="2" d="m185 82 17 7m-17-2 10 4" />
+      </svg>
+      <form novalidate>
+        <h1>Проверка доставки</h1>
+        <p>Узнайте, доставляем ли мы посылки в ваш район.</p>
+        <label for="postcode">Почтовый индекс</label>
+        <input id="postcode" type="text" inputmode="numeric" autocomplete="off" />
+        <p id="error" hidden>Введите шесть цифр</p>
+        <button type="submit">Проверить</button>
+        <p id="success" role="status"></p>
+      </form>
+    </main>
+    <script>
+      const variant = new URLSearchParams(location.search).get("case");
+      const returnFocus = variant === "b" || variant === "d";
+      const describeError = variant === "c" || variant === "d";
+      const field = document.getElementById("postcode");
+      const error = document.getElementById("error");
+      const success = document.getElementById("success");
+
+      document.querySelector("form").addEventListener("submit", (event) => {
+        event.preventDefault();
+        const valid = /^\d{6}$/.test(field.value);
+        error.hidden = valid;
+        success.textContent = valid ? "Доставка доступна" : "";
+        if (!valid && describeError) {
+          field.setAttribute("aria-invalid", "true");
+          field.setAttribute("aria-describedby", "error");
+        } else {
+          field.removeAttribute("aria-invalid");
+          field.removeAttribute("aria-describedby");
+        }
+        if (!valid && returnFocus) field.focus();
+      });
+    </script>
+  </body>
+</html>
