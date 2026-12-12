@@ -150,6 +150,7 @@ export class Driver {
       await this.send("Input.dispatchKeyEvent", {
         ...fields,
         type: code === "Enter" || code === "Space" ? "keyDown" : "rawKeyDown",
+        commands: code === "End" ? ["moveToEndOfLine"] : undefined,
         text: code === "Enter" ? "\r" : code === "Space" ? " " : undefined,
       });
       await this.send("Input.dispatchKeyEvent", { ...fields, type: "keyUp" });

@@ -1,0 +1,150 @@
+import { randomUUID } from "node:crypto";
+import { makePolicy, type Policy } from "../../packages/chromium/network.js";
+import { type Operation, profile } from "../../packages/commands/index.js";
+import type { Launch, Observation, Request } from "../../packages/protocol.js";
+import { desktop } from "./desktop.js";
+
+const maxSteps = 60;
+const durationMs = 300_000;
+type Output = Observation & {
+  source: "simulated";
+  runId?: string;
+  step?: number;
+  remainingSteps?: number;
+  profile?: string;
+  mode?: "read" | "test";
+  durationMs?: number;
+  localOnly?: boolean;
+};
+type Step = Operation & { runId: string; expectedStep: number; actionId: string };
+type Run = {
+  runId: string;
+  step: number;
+  window: ReturnType<typeof desktop>;
+  expiry: NodeJS.Timeout;
+  actions: Map<string, { signature: string; reply: Output }>;
+};
+
+function result(code: string, run?: Run): Output {
+  return {
+    result: code,
+    source: "simulated",
+    announcements: [],
+    limitations: [],
+    ...(run && { runId: run.runId, step: run.step, remainingSteps: maxSteps - run.step }),
+  };
+}
+
+export class Controller {
+  private run?: Run;
+  private queue = Promise.resolve();
+  private shuttingDown = false;
+  constructor(private config: Launch) {}
+
+  private serialize(signal: AbortSignal, task: () => Promise<Output>) {
+    const work = this.queue.then(async () => {
+      if (signal.aborted || this.shuttingDown) return result("disconnected");
+      const abort = () => void this.stop();
+      signal.addEventListener("abort", abort, { once: true });
+      try {
+        return await task();
+      } catch {
+        await this.stop();
+        return result("disconnected");
+      } finally {
+        signal.removeEventListener("abort", abort);
+      }
+    });
+    this.queue = work.then(() => {});
+    return work;
+  }
+
+  private async request(run: Run, request: Request) {
+    const reply = await run.window.send(request);
+    if (
+      ["disconnected", "load_failed", "timeout"].includes(reply.result) &&
+      !(request.kind === "listen" && reply.result === "timeout")
+    ) {
+      if (this.run === run) await this.stop();
+      return result(reply.result);
+    }
+    if (this.run !== run) return result("disconnected");
+    return { ...result(reply.result, run), ...reply };
+  }
+
+  start(signal: AbortSignal) {
+    return this.serialize(signal, async () => {
+      if (this.run) return result("already_running", this.run);
+      const config = this.config;
+      let policy: Policy | undefined;
+      try {
+        if (!config.demo) policy = await makePolicy(config.url, config.localOnly);
+      } catch {
+        return result("target_denied");
+      }
+      if (signal.aborted || this.shuttingDown) return result("disconnected");
+      const runId = randomUUID();
+      const window = desktop(policy, () => {
+        if (this.run?.runId === runId) {
+          clearTimeout(this.run.expiry);
+          this.run = undefined;
+        }
+      });
+      const run: Run = {
+        runId,
+        step: 0,
+        window,
+        actions: new Map(),
+        expiry: setTimeout(() => void this.stop(), durationMs),
+      };
+      this.run = run;
+      const reply = await this.request(run, { kind: "open", config, policy });
+      return { ...reply, profile, mode: config.mode, localOnly: config.localOnly, durationMs };
+    });
+  }
+
+  step(signal: AbortSignal, step: Step) {
+    return this.serialize(signal, async () => {
+      const run = this.run;
+      if (!run || step.runId !== run.runId) return result("disconnected");
+      const { expectedStep, actionId, command, params } = step;
+      const signature = JSON.stringify([expectedStep, command, params.key]);
+      const prior = run.actions.get(actionId);
+      if (prior)
+        return prior.signature === signature ? prior.reply : result("action_conflict", run);
+      if (expectedStep !== run.step) return result("stale_step", run);
+      if (run.step >= maxSteps) return result("step_limit", run);
+      run.step++;
+      const reply = await this.request(run, { kind: "step", operation: { command, params } });
+      run.actions.set(actionId, { signature, reply });
+      return reply;
+    });
+  }
+
+  listen(signal: AbortSignal, id: string, afterEvent: number, timeoutMs: number) {
+    return this.serialize(signal, async () => {
+      if (!this.run || id !== this.run.runId) return result("disconnected");
+      return this.request(this.run, { kind: "listen", afterEvent, timeoutMs });
+    });
+  }
+
+  async finish(id: string) {
+    const run = this.run;
+    if (!run || run.runId !== id) return result("disconnected");
+    await this.stop();
+    return result("finished", run);
+  }
+
+  private async stop() {
+    const run = this.run;
+    this.run = undefined;
+    if (!run) return;
+    clearTimeout(run.expiry);
+    await run.window.close();
+  }
+
+  async shutdown() {
+    this.shuttingDown = true;
+    await this.stop();
+  }
+}
