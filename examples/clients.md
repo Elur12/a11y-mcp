@@ -7,6 +7,9 @@ missing from the client's PATH, use the absolute path to the Node 24 executable.
 Use only one configuration per name. Remove the old entry to switch launch
 arguments. Start a fresh conversation so the agent has no previous observations.
 Keep other browsing and source tools out of the reader task.
+After a rebuild, reconnect the MCP server in the client. A fresh chat may
+reuse an existing stdio process. Check `reader_commands` with
+`{"query":"VO-Fn-Command-F4"}` to confirm that `focus.toCursor` is listed.
 
 ## Codex
 
@@ -55,6 +58,10 @@ Set `enabled` to `false` or remove the entry to disconnect.
 | GitHub Actions macOS and Windows | [Build, unit tests, Chrome AX and real Electron over stdio](https://github.com/Elur12/a11y-mcp/actions/workflows/ci.yml) |
 | Codex CLI 0.177.1 on macOS | Registration, inspection and removal in a temporary configuration with a Cyrillic path |
 | Agent through an SDK client on macOS | [One independent demo and handoff](../prompts/validation.md) |
-| Codex, Claude Code and OpenCode as end-user clients | Full chat flow and cancellation in these clients remain unverified |
+| Codex desktop on macOS | Four separate chats used only the reader MCP on a public travel site. Verified headings, backward navigation, Tab and Shift+Tab, focus transfer, opening a regional page and restarting |
+| Claude Code 2.1.219 and OpenCode 1.18.32 on macOS | Both CLIs used all five tools on the demo and in read mode on a live site. A [scripted local provider](../tests/clients/README.md) selected the commands |
+| Session interruption | [SDK tests](../tests/e2e/lifecycle.test.ts) cover cancellation during a load, a closing window, client disconnect and profile cleanup. Manual cancellation in each chat client and Windows client setup remain unverified |
 
+The desktop chat test used a real agent. The two CLI tests show transport and
+tool compatibility only. They do not measure an external model's decisions.
 No comparison with native VoiceOver or NVDA has been recorded.
