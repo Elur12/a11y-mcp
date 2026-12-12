@@ -4,6 +4,7 @@ export const keys = ["Tab", "Shift+Tab", "Enter", "Space", "End"] as const;
 export type Operation = { command: string; params: { key?: string } };
 
 const guide = "https://support.apple.com/guide/voiceover/";
+const navigation = `${guide}navigation-commands-cpvokys04/10/mac/27`;
 const orientation = `${guide}cpvokys03/10/mac/27`;
 const keyboard = "https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/";
 
@@ -44,6 +45,30 @@ export const catalog = [
   ...directions("heading", "H"),
   ...directions("link", "L"),
   entry(
+    "item.first",
+    ["VO+Home"],
+    "navigation",
+    "Move to the first readable item of this document. Can recover a lost cursor.",
+    navigation,
+    "not_found",
+  ),
+  entry(
+    "item.last",
+    ["VO+End"],
+    "navigation",
+    "Move to the last readable item of this document. Can recover a lost cursor.",
+    navigation,
+    "not_found",
+  ),
+  entry(
+    "cursor.toFocus",
+    ["VO+Shift+Fn+F4"],
+    "navigation",
+    "Move the reader cursor to the keyboard focus without sending a key.",
+    navigation,
+    "focus_unavailable",
+  ),
+  entry(
     "read.focus",
     ["VO+Fn+F4"],
     "reading",
@@ -66,6 +91,14 @@ export const catalog = [
     "Repeat the last phrase without moving.",
     `${guide}vo2725/mac`,
     "not_found",
+  ),
+  entry(
+    "focus.toCursor",
+    ["VO+Fn+Command+F4"],
+    "keyboard",
+    "In test mode, focus the link or control at the reader cursor without activating it. May trigger site focus handlers. Check read.focus before activation.",
+    navigation,
+    "focus_unavailable",
   ),
   entry(
     "item.activate",
@@ -92,3 +125,14 @@ export const catalog = [
     "unsupported_action",
   ),
 ];
+
+export function searchCommands(query: string, group?: string) {
+  const term = query.toLowerCase().replace(/\s*[-+]\s*/g, "+");
+  return catalog.filter(
+    (command) =>
+      (!group || group === command.group) &&
+      [command.id, ...command.keys, command.description].some((field) =>
+        field.toLowerCase().includes(term),
+      ),
+  );
+}

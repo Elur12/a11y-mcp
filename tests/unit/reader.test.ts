@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item, Snapshot } from "../../packages/chromium/ax.js";
-import { catalog, keys } from "../../packages/commands/index.js";
+import { catalog, keys, searchCommands } from "../../packages/commands/index.js";
 import { Reader } from "../../packages/reader/index.js";
 
 function item(role: string, name: string, extra: Partial<Item> = {}): Item {
@@ -177,4 +177,60 @@ describe("keyboard requests", () => {
     expect(reader.perform(op("keyboard.press", "Space")).input).toBeUndefined();
     expect(reader.perform(op("item.activate")).input).toBeUndefined();
   });
+});
+
+describe("recovery and control state", () => {
+  it("can resume at either edge after losing the cursor, without selecting a replacement", () => {
+    const reader = new Reader(tree([field, button]));
+    const other = item("link", "Contents", { backend: 101 });
+    expect(reader.refresh(tree([other, hint])).result).toBe("cursor_lost");
+    expect(reader.perform(op("item.activate")).result).toBe("cursor_lost");
+    expect(reader.perform(op("item.last")).speech).toEqual([hint.name]);
+    expect(reader.perform(op("item.first")).speech).toEqual(["Contents, ссылка"]);
+    expect(reader.perform(op("focus.toCursor")).input).toEqual({ key: "Focus", target: other });
+    expect(reader.perform(op("cursor.toFocus")).result).toBe("focus_unavailable");
+  });
+  it("recovers a delayed initial document and keeps reader and keyboard focus distinct", () => {
+    const reader = new Reader(tree([]));
+    expect(reader.perform(op("item.first")).result).toBe("not_found");
+    expect(reader.refresh(tree([field, button], field)).speech).toEqual([
+      "Почтовый индекс, текстовое поле",
+    ]);
+    reader.perform(op("item.next"));
+    expect(reader.perform(op("cursor.toFocus")).speech).toEqual([
+      "Почтовый индекс, текстовое поле",
+    ]);
+    expect(reader.perform(op("read.cursor")).speech).toEqual(["Почтовый индекс, текстовое поле"]);
+    expect(reader.perform(op("focus.toCursor")).input).toBeUndefined();
+  });
+  it("announces expanded state only when supplied by the focused control", () => {
+    const initial = { ...button, expanded: false };
+    const reader = new Reader(tree([initial, hint], initial));
+    expect(reader.perform(op("read.cursor")).speech).toEqual(["Проверить, кнопка, свёрнуто"]);
+    const open = { ...initial, expanded: true };
+    expect(reader.refresh(tree([open, hint], open))).toEqual({
+      result: "state_changed",
+      speech: ["Проверить, кнопка, развёрнуто"],
+    });
+    expect(reader.refresh(tree([open, hint], open)).speech).toEqual([]);
+    expect(reader.refresh(tree([open, hint, field], open)).speech).toEqual([]);
+    expect(reader.perform(op("item.next")).speech).toEqual([hint.name]);
+    expect(reader.perform(op("focus.toCursor")).result).toBe("unsupported_action");
+  });
+});
+
+it("discovers focus commands by their printed Apple shortcuts", () => {
+  expect(searchCommands("VO-Fn-Command-F4").map((c) => c.id)).toEqual(["focus.toCursor"]);
+  expect(searchCommands("VO + Shift + Fn + F4").map((c) => c.id)).toEqual(["cursor.toFocus"]);
+  expect(searchCommands("vo+home", "keyboard")).toEqual([]);
+});
+
+it("reports a new position before a delayed autofocus can receive input", () => {
+  const reader = new Reader(tree([]));
+  const delayed = { ...button, backend: 101 };
+  expect(reader.refresh(tree([delayed], delayed)).result).toBe("cursor_restored");
+  expect(reader.hasFocus(delayed)).toBe(true);
+  expect(reader.hasFocus({ ...delayed, backend: 102 })).toBe(false);
+  reader.refresh(tree([delayed]));
+  expect(reader.hasFocus(delayed)).toBe(false);
 });

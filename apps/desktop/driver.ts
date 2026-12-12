@@ -25,6 +25,7 @@ export class Driver {
   private reader!: Reader;
   private generation = 1;
   private documentChanged = false;
+  private treeLimits: string[] = [];
   private events: Announcement[] = [];
   private sequence = 0;
   private changedAt = 0;
@@ -35,9 +36,25 @@ export class Driver {
     private limits: Set<string>,
   ) {
     const page = win.webContents;
-    page.on("did-navigate", () => {
+    let url = new URL(page.getURL());
+    const changeDocument = (next: URL) => {
+      url = next;
       this.generation++;
       this.documentChanged = true;
+    };
+    page.on("did-navigate", (_event, target) => changeDocument(new URL(target)));
+    page.on("did-navigate-in-page", (_event, target, main) => {
+      if (!main) return;
+      const next = new URL(target);
+      // An anchor can leave the document intact. Paths and hash routes may replace the whole view.
+      if (
+        next.pathname !== url.pathname ||
+        (next.hash !== url.hash && [url.hash, next.hash].some((hash) => /^#!?\//.test(hash)))
+      ) {
+        changeDocument(next);
+      } else {
+        url = next;
+      }
     });
     page.debugger.on("message", (_event, method) => {
       if (method === "Accessibility.nodesUpdated" || method === "Accessibility.loadComplete")
@@ -51,10 +68,16 @@ export class Driver {
   }
 
   private async tree() {
-    const { nodes } = await this.send("Accessibility.getFullAXTree");
-    const tree = snapshot(nodes, this.generation);
-    if (tree.limited) this.limits.add("partial_tree");
-    return tree;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const generation = this.generation;
+      const { nodes } = await this.send("Accessibility.getFullAXTree");
+      if (generation !== this.generation) continue;
+      const tree = snapshot(nodes, generation);
+      this.treeLimits = tree.limited ? ["partial_tree", ...(tree.skipped ?? [])] : [];
+      if (!tree.items.length) this.treeLimits.push("no_readable_items");
+      return tree;
+    }
+    throw Error("Unstable document");
   }
 
   private record(outcome: Outcome) {
@@ -73,7 +96,11 @@ export class Driver {
     return {
       result,
       announcements: this.events.filter((item) => item.event > after).slice(0, 12),
-      limitations: [...this.limits],
+      limitations: [
+        ...this.limits,
+        ...this.treeLimits,
+        ...(this.win.webContents.isLoadingMainFrame() ? ["navigation_pending"] : []),
+      ],
     };
   }
 
@@ -97,7 +124,9 @@ export class Driver {
   async listen(after: number, timeoutMs: number) {
     const until = Date.now() + timeoutMs;
     for (;;) {
-      await this.update();
+      const change = await this.update();
+      if (change === "document_changed" || change === "cursor_lost")
+        return this.reply(change, after);
       if (this.sequence > after) return this.reply("heard", after);
       if (Date.now() >= until) break;
       await delay(Math.min(100, until - Date.now()));
@@ -132,6 +161,15 @@ export class Driver {
   private async dispatch({ key, target }: NonNullable<Outcome["input"]>, fixtureKey?: string) {
     const page = this.win.webContents;
     if (page.isLoadingMainFrame() || this.documentChanged) return "focus_unavailable";
+    if (key === "Focus") {
+      if (!target?.backend) return "focus_unavailable";
+      try {
+        await this.send("DOM.focus", { backendNodeId: target.backend });
+        return "sent";
+      } catch {
+        return "focus_unavailable";
+      }
+    }
     if (target && !(await this.matchesFocus(target, key === "Type" || key === "End")))
       return "focus_unavailable";
     if (key === "Type") {
@@ -163,8 +201,11 @@ export class Driver {
     const keyboard = catalog.some((c) => c.id === operation.command && c.group === "keyboard");
     if (keyboard && this.config.mode !== "test") return this.reply("permission_denied", after);
     const change = await this.update();
-    if (keyboard && ["focus_changed", "document_changed", "cursor_lost"].includes(change))
+    if (change === "document_changed" || change === "cursor_restored")
       return this.reply(change, after);
+    if (keyboard && ["focus_changed", "state_changed", "cursor_lost"].includes(change)) {
+      return this.reply(change, after);
+    }
     const action = this.reader.perform(operation);
     if (!action.input) return this.reply(this.record(action), after);
     if (this.config.mode !== "test") return this.reply("permission_denied", after);
@@ -177,8 +218,19 @@ export class Driver {
       await delay(50);
       if (Date.now() - this.changedAt >= 150 && !this.win.webContents.isLoadingMainFrame()) break;
     }
-    if (this.win.webContents.isLoadingMainFrame()) this.limits.add("navigation_pending");
     const updated = await this.update();
+    if (action.input.key === "Focus" && action.input.target && updated !== "document_changed") {
+      if (updated === "cursor_lost") return this.reply(updated, after);
+      if (
+        !this.reader.hasFocus(action.input.target) ||
+        !(await this.matchesFocus(action.input.target, false))
+      ) {
+        return this.reply("focus_unavailable", after);
+      }
+      if (updated !== "focus_changed")
+        this.record(this.reader.perform({ command: "read.focus", params: {} }));
+      return this.reply("focused", after);
+    }
     return this.reply(updated === "unchanged" ? "sent" : updated, after);
   }
 }
