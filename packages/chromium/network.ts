@@ -7,6 +7,7 @@ import ipaddr from "ipaddr.js";
 
 export type Policy = {
   origin: string;
+  origins?: string[];
   localOnly: boolean;
   local: boolean;
   localAddress?: string;
@@ -50,14 +51,35 @@ async function resolve(url: URL) {
   return { address, local: kind === "local" };
 }
 
-export async function makePolicy(url: string, localOnly: boolean): Promise<Policy> {
+export async function makePolicy(
+  url: string,
+  localOnly: boolean,
+  origins: string[] = [],
+): Promise<Policy> {
   const target = URL.parse(url);
   if (!target || !webURL(target)) throw new Error("Expected an HTTP(S) URL without credentials");
   const { address, local } = await resolve(target);
   if (!local && (localOnly || target.protocol !== "https:")) {
     throw new Error("Public targets require HTTPS and network access");
   }
-  return { origin: target.origin, localOnly, local, localAddress: local ? address : undefined };
+  for (const entry of origins) {
+    const address = new URL(entry);
+    if (
+      localOnly ||
+      !webURL(address) ||
+      address.protocol !== "https:" ||
+      address.origin !== entry ||
+      (await resolve(address)).local
+    )
+      throw Error("Additional top-level origins must be public HTTPS");
+  }
+  return {
+    origin: target.origin,
+    origins,
+    localOnly,
+    local,
+    localAddress: local ? address : undefined,
+  };
 }
 
 export function permits(policy: Policy, url: string, top: boolean): boolean {
@@ -71,7 +93,12 @@ export function permits(policy: Policy, url: string, top: boolean): boolean {
   }
   if (!webURL(target)) return false;
   if (target.origin === policy.origin) return true;
-  if (top || policy.localOnly || target.protocol !== "https:") return false;
+  if (
+    (top && !policy.origins?.includes(target.origin)) ||
+    policy.localOnly ||
+    target.protocol !== "https:"
+  )
+    return false;
   const name = host(target);
   if (isIP(name)) return scope(name) === "public";
   // Named destinations are checked again against DNS answers inside the tunnel.

@@ -76,7 +76,7 @@ export function desktop(policy: Policy | undefined, onEnd: () => void) {
           pending?.({ result, announcements: [], limitations: [] });
           void close();
         },
-        request.kind === "open" ? 15000 : 5000,
+        request.kind === "open" ? 20000 : 12000,
       );
       pending = (reply) => {
         pending = undefined;

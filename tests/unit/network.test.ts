@@ -136,3 +136,18 @@ describe("CONNECT proxy", () => {
     }
   });
 });
+
+it("checks each extra top-level origin and never treats the host as a wildcard", async () => {
+  lookup.mockResolvedValue([{ address: "93.184.216.34" }]);
+  const policy = await makePolicy("https://travel.test", false, ["https://booking.test"]);
+  expect(permits(policy, "https://booking.test/reserve", true)).toBe(true);
+  for (const other of [
+    "https://booking.test:444/",
+    "http://booking.test",
+    "https://sub.booking.test",
+    "https://booking.test.example.org",
+  ])
+    expect(permits(policy, other, true)).toBe(false);
+  await expect(makePolicy("https://travel.test", false, ["https://127.0.0.1"])).rejects.toThrow();
+  await expect(makePolicy("http://127.0.0.1", true, ["https://booking.test"])).rejects.toThrow();
+});

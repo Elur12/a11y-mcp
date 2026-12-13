@@ -20,6 +20,7 @@ type Step = Operation & { runId: string; expectedStep: number; actionId: string 
 type Run = {
   runId: string;
   step: number;
+  budget: number;
   window: ReturnType<typeof desktop>;
   expiry: NodeJS.Timeout;
   actions: Map<string, { signature: string; reply: Output }>;
@@ -31,7 +32,7 @@ function result(code: string, run?: Run): Output {
     source: "simulated",
     announcements: [],
     limitations: [],
-    ...(run && { runId: run.runId, step: run.step, remainingSteps: maxSteps - run.step }),
+    ...(run && { runId: run.runId, step: run.step, remainingSteps: run.budget - run.step }),
   };
 }
 
@@ -81,7 +82,7 @@ export class Controller {
       const config = this.config;
       let policy: Policy | undefined;
       try {
-        if (!config.demo) policy = await makePolicy(config.url, config.localOnly);
+        if (!config.demo) policy = await makePolicy(config.url, config.localOnly, config.origins);
       } catch {
         return result("target_denied");
       }
@@ -93,13 +94,20 @@ export class Controller {
       const run: Run = {
         runId,
         step: 0,
+        budget: config.maxSteps ?? maxSteps,
         window,
         actions: new Map(),
-        expiry: setTimeout(() => void this.stop(), durationMs),
+        expiry: setTimeout(() => void this.stop(), config.durationMs ?? durationMs),
       };
       this.run = run;
       const reply = await this.request(run, { kind: "open", config, policy });
-      return { ...reply, profile, mode: config.mode, localOnly: config.localOnly, durationMs };
+      return {
+        ...reply,
+        profile,
+        mode: config.mode,
+        localOnly: config.localOnly,
+        durationMs: config.durationMs ?? durationMs,
+      };
     });
   }
 
@@ -117,7 +125,7 @@ export class Controller {
       if (prior)
         return prior.signature === signature ? prior.reply : result("action_conflict", run);
       if (expectedStep !== run.step) return result("stale_step", run);
-      if (run.step >= maxSteps) return result("step_limit", run);
+      if (run.step >= run.budget) return result("step_limit", run);
       run.step++;
       const reply = await this.request(run, { kind: "step", operation: { command, params } });
       run.actions.set(actionId, { signature, reply });

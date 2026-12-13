@@ -28,3 +28,33 @@ test.each(
 )("rejects invalid launch options $args", ({ args }) => {
   expect(() => configure(args)).toThrow();
 });
+
+test("only the launcher can raise budgets or add specific public origins", () => {
+  const base = ["--url", "https://example.test/"];
+  expect(
+    configure([
+      ...base,
+      "--max-steps",
+      "240",
+      "--minutes",
+      "30",
+      "--allow-origin",
+      "https://booking.example.test/",
+    ]),
+  ).toMatchObject({
+    maxSteps: 240,
+    durationMs: 1800000,
+    origins: ["https://booking.example.test"],
+  });
+  for (const flags of [
+    ["--max-steps", "0"],
+    ["--max-steps", "1001"],
+    ["--minutes", "61"],
+    ["--minutes", "-2"],
+    ["--allow-origin", "https://user:pass@booking.example.test"],
+    ["--allow-origin", "https://example.test/path"],
+    ["--allow-origin", "http://booking.example.test"],
+    ["--local-only", "--allow-origin", "https://example.test"],
+  ])
+    expect(() => configure([...base, ...flags])).toThrow();
+});

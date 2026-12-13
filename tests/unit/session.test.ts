@@ -122,3 +122,26 @@ test.each(["restart", "shutdown"])(
     await controller.shutdown();
   },
 );
+
+test("honors configured limits and expires a long run without changing the defaults", async () => {
+  const controller = new Controller(
+    configure(["--demo", "a", "--max-steps", "1", "--minutes", "10"]),
+  );
+  const result = await controller.start(signal);
+  if (!result.runId) throw Error("No run");
+  expect(result).toMatchObject({ durationMs: 600000, remainingSteps: 1 });
+  await vi.advanceTimersByTimeAsync(300001);
+  const request = {
+    runId: result.runId,
+    expectedStep: 0,
+    actionId: "first",
+    command: "read.cursor",
+    params: {},
+  };
+  expect(await controller.step(signal, request)).toMatchObject({ remainingSteps: 0 });
+  expect(
+    (await controller.step(signal, { ...request, actionId: "second", expectedStep: 1 })).result,
+  ).toBe("step_limit");
+  await vi.advanceTimersByTimeAsync(300000);
+  expect(close).toHaveBeenCalledOnce();
+});

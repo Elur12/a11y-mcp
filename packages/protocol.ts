@@ -7,6 +7,9 @@ export type Launch = {
   mode: "read" | "test";
   localOnly: boolean;
   fixtures: Record<string, string>;
+  maxSteps?: number;
+  durationMs?: number;
+  origins?: string[];
 };
 
 export type Request =
