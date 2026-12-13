@@ -1,9 +1,10 @@
 # VoiceOver web command coverage
 
-This matrix compares the Russian `vo-web-ru@1` profile with the browser tasks
+This matrix compares the Russian `vo-web-ru@2` profile with the browser tasks
 in seven sections of the **VoiceOver User Guide for Mac, macOS 27**. It groups
-related actions and names a few MCP extensions that support them. The comparison
-is documentary. No row has been validated against a running copy of VoiceOver.
+related actions and names a few MCP extensions that support them. This is a
+documentary comparison. A [separate check on macOS 26](voiceover-check.md)
+compares a subset of the actions with a running copy of VoiceOver.
 
 - **simulated** — the reader implements the action in its virtual browsing model.
 - **partial** — the reader supports part of the task, with the constraint shown.
@@ -51,7 +52,7 @@ inside the current web document.
 | Move between focus and cursor | `cursor.toFocus`, `focus.toCursor` | partial | Setting real focus requires test mode and an eligible target. |
 | Activate, tab, navigate controls or dismiss a popup | `item.activate`, `keyboard.press` | partial | Only supported keys and controls in test mode. A dispatched key alone cannot confirm the effect. |
 | Navigate dialogs and composite widgets | `find.{dialog,widget,button,textField,invalid}.{next,previous}`, `read.active`, `cursor.toActive` | partial | Depends on roles, focus, active descendants and page handling of keyboard events. |
-| Find and inspect changing regions | `find.liveRegion.{next,previous}`, `live.{current,toggle}` | partial | [Live announcements](live.md) use sampled updates. A short-lived change may go unheard. |
+| Find and inspect changing regions | `find.liveRegion.{next,previous}`, `live.{current,toggle}` | partial | [Live announcements](live.md) combine snapshots and transient text updates. Detached regions and shadow roots can still hide changes. |
 | Store a numbered location and return to it | `spot.{set,go}` | partial | Slots 0–9 belong to this document. |
 | Navigate page landmarks and saved spots | `find.{landmark,article,webSpot}.{next,previous}`, `webSpot.toggle` | partial | Automatic spots use page structure. Saved locations depend on the target surviving updates. |
 | Watch numbered spots or open a dedicated chooser | `spot.{watch,read,clear,chooser,next,previous,select}` | partial | Reports changes to the marked object at refresh time, invalidates a replaced object. |
@@ -109,7 +110,8 @@ text or search input or textarea. Position reports exclude field contents.
 | Select or adjust a range | `edit.selection.toggle`, `edit.selectAll`, `edit.select.{character,word,line}.{next,previous}`, `edit.select.line.{start,end}`, `edit.select.{start,end}` | partial | Selection applies to the focused field. |
 | Enter, replace or remove test data | `keyboard.typeFixture`, `edit.{replaceFixture,lineBreak,deleteBackward,deleteForward,deleteWordBackward,deleteWordForward,undo,redo}` | partial | Inserts use configured fixture values. Sites may intercept edits or group history. |
 | Edit text in a formatting-aware HTML field | `edit.{position,selectAll,replaceFixture,lineBreak,undo,redo}` | partial | The same field commands apply to supported contenteditable roots. The selection must stay within the editing host. |
-| Use a custom editor with nested controls or a virtual document model | — | missing | Model-specific selections, toolbars and editing transactions are unavailable. |
+| Edit around a protected inline mention | `edit.{position,character.next,character.previous,replaceFixture}` | partial | The selection must stay on one side of the insert. A custom beforeinput handler can transform an edit. |
+| Control a private editor document model | — | missing | Model-specific transactions outside the browser's editable DOM are unavailable. |
 | Select page text | `selection.{start,extend,item,status,clear}` | partial | Static text in one frame. Reports size, without clipboard access or rich text editing. |
 | Manage ruler tab stops in TextEdit | — | outside web | Desktop application controls. |
 

@@ -7,7 +7,7 @@ The server returns the same JSON as text and as `structuredContent`.
 | Tool | Arguments | Purpose |
 | --- | --- | --- |
 | `reader_commands` | Optional `query`, `group`, `page` starting at 1 | Find up to 12 catalog entries. Use group `keyboard` to see allowed keys and fixture names |
-| `reader_start` | Optional `profile` equal to `vo-web-ru@1` | Create a fresh run, obtain its ID, step 0, limits, mode and initial text |
+| `reader_start` | Optional `profile` of `vo-web-ru@2` (default) or `vo-web-ru@1` | Create a fresh run, obtain its ID, step 0, limits, mode and initial text |
 | `reader_step` | `runId`, `expectedStep`, `actionId`, `command`, optional `params` | Perform one operation from the [catalog](../packages/commands/index.ts) |
 | `reader_listen` | `runId`, `afterEvent`, optional `timeoutMs` from 0 to 2000 | Read newer events without advancing the step or moving the cursor |
 | `reader_finish` | `runId` | Tear down the run. Closing the window also stops input |
@@ -65,6 +65,12 @@ and the last returned step. Only supply the parameters listed for that operation
 
 ### Rotor
 
+In `vo-web-ru@2`, opening the rotor without parameters announces the menu.
+Switch with `rotor.category` and `{"direction":"next"}`. Use `rotor.item`
+with that same direction to preview an entry before selecting. Escape via
+`rotor.cancel` returns to the current item. To jump straight to a preview
+with a position and count, provide a category on open.
+
 | Command | Example `params` | What the reader announces |
 | --- | --- | --- |
 | `rotor.open` | `{"category":"headings"}` | Current matching item or first result, with category, position and count |
@@ -72,8 +78,8 @@ and the last returned step. Only supply the parameters listed for that operation
 | `rotor.item` | `{"direction":"next"}` | One further result, or the boundary |
 | `rotor.select` | omit | Chosen item under the virtual cursor, without activation |
 
-Omit the category to start at the first configured entry. The default order is
-`headings`, `links`, `landmarks`, `controls`, `tables`, `lists`, `images`, `frames`,
+The default category order in the new profile is
+`links`, `headings`, `controls`, `landmarks`, `frames`, `tables`, `lists`, `images`,
 `dialogs`, `liveRegions`, `articles`, `buttons`, `textFields`, `checkboxes`,
 `radioButtons`, `forms`, `invalid`, `blockquotes`, `visitedLinks`, `unvisitedLinks`,
 `webSpots`, `autoWebSpots`, `widgets`, `tabs`, `menus` and `treeItems`.
@@ -120,12 +126,17 @@ Read the current document with `read.title` and `page.statistics`. These counts
 cover the exposed reading order. To explore an embedded document, use
 `rotor.open` with `{"category":"frames"}`, select one frame with `rotor.select`
 and enter it with `group.enter`. Repeat for a nested frame. Exit with
-`group.exit`. A modal dialog restricts reading to the dialog in its own document.
+`group.exit`. Entering an unnamed main landmark inside a frame can move
+silently. Continue with `item.next`. Exiting from a child first reaches the
+landmark, then the frame. Use `group.exitAll` to leave all levels.
+A modal dialog restricts reading to the dialog in its own document.
 Native JavaScript prompts and separate popup windows are disabled.
 
 In test mode, `browser.back` and `browser.forward` traverse the current run's
 history. Check the title, cursor and focus after a change. To request lazy
 content, try `browser.scrollToCursor` on an existing item and listen for changes.
+Use `scroll.pageDown`, `scroll.pageUp`, `scroll.start` or `scroll.end` to scroll
+the nearest vertical area. Reacquire items when a virtual list recycles rows.
 An item that has yet to render cannot be targeted. The `spatial` group estimates
 nearby visible items from geometry within one frame.
 
@@ -205,7 +216,9 @@ can stop the sequence. A missing end target returns `reading_interrupted`.
   around actions and after a quiet period of 150 ms, bounded by two seconds.
   Use `live.toggle` for automatic announcements and `live.current` at a region's
   first item to read its settled text. Listening polls for later changes at up to
-  100 ms intervals. A short-lived update between samples may be missed.
+  100 ms intervals. An isolated observer can recover some updates that
+  disappear between samples. Check for `live_capture_unavailable` or
+  `live_capture_overflow` when interpreting missing announcements.
   Pass the last event number you received, or 0 to read from the beginning.
   The window retains 128 events and returns at most 12 at once. Phrases over
   1,000 characters are truncated and flagged.

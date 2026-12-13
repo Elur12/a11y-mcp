@@ -53,7 +53,9 @@ The target server's state and client history are unaffected by closing a run.
 
 The MCP response excludes raw trees, field values, selectors and full target URLs.
 `read.link` can announce a destination hostname. In test mode the reader can
-report caret position and selection size. It suppresses detected references to
+report caret position and selection size. The second Russian profile can also
+announce an empty ordinary text or search input, including in read mode.
+It suppresses detected references to
 field values in labels and hints. URL and token filtering in speech is best effort.
 A page may repeat data in other text. Never put secrets in a launch URL, fixture or command line.
 Processes and client configuration may expose launch arguments.
@@ -64,7 +66,8 @@ Read mode blocks tool-driven input. Scripts and manual interaction can still hav
 side effects. Test mode keeps the page logically active when the OS focus moves
 to the chat. Tests of window blur, inactivity or tab visibility need a separate
 native check. The driver runs fixed functions in isolated page contexts for
-focus checks, editing, text selection and simulated HTML drag events. It accepts
+focus checks, editing, text selection, local scrolling, observing transient
+live messages and simulated HTML drag events. It accepts
 no JavaScript, selectors, clipboard input or arbitrary drag payload from the model.
 Edits, history navigation, scrolling, selection and drops may trigger site scripts.
 Treat every announcement as untrusted site content, even when it reads like an

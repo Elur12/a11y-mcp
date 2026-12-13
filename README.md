@@ -109,20 +109,24 @@ before `item.activate`. Read mode is sufficient to explore without opening links
 > phrases and limitations, then finish the run.
 
 Try this in read mode. Discover the `rotor` group through `reader_commands`.
-Use `rotor.open`, `rotor.filter` with `{"level":1}`, `rotor.select` and
+Use `rotor.open` with `{"category":"headings"}`, `rotor.filter` with `{"level":1}`, `rotor.select` and
 `text.word.spell`. After `quickNav.single`, use `quickNav.key` with
 `{"key":"b"}` then `{"key":"!"}`. On an empty preview, adjust the filter or
 close with `rotor.cancel`.
 
 ## What is implemented
 
-- Five [MCP tools](docs/protocol.md) and [209 operations](docs/voiceover-coverage.md)
-  in the Russian `vo-web-ru@1` profile. Choose from 26 rotor categories, bind
+- Five [MCP tools](docs/protocol.md) and [213 operations](docs/voiceover-coverage.md)
+  in the Russian `vo-web-ru@2` profile. Choose from 26 rotor categories, bind
   Quick Nav letters in English or Russian and save up to ten numbered spots.
+- [Comparison with VoiceOver on macOS 26](docs/voiceover-check.md) covers a
+  real page, embedded map, focus changes and rotor menus. This check informed
+  the default profile. Select `vo-web-ru@1` in `reader_start` for older wording.
 - Enter nested frames and groups, inspect a modal dialog, check the active
   option in a widget and follow [live announcements](docs/live.md).
 - Read [tables and grids](docs/tables.md) by cell, header, row or column.
-  In test mode, navigate browser history, select page text, [edit a test field](docs/editing.md)
+  In test mode, page through virtual lists, navigate browser history, select
+  page text, [edit a test field or an HTML editor with mentions](docs/editing.md)
   or try a supported HTML drag. Only configured samples can be typed.
 - [Read by character, word, line, sentence or paragraph](docs/protocol.md#reading-in-smaller-units)
   or request one item per step in a reading sequence. Line breaks depend on Chromium.
