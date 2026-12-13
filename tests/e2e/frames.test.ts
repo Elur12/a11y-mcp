@@ -76,7 +76,7 @@ test("a delayed image does not hold up reading and an aria-hidden frame stays pr
     if (req.url === "/slow") return;
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     res.end(
-      `<h1>Главная</h1><iframe aria-hidden="true" srcdoc="<h2>Скрыто</h2>"></iframe><p>Продолжение</p><img alt="" src="/slow">`,
+      `<h1>Главная</h1><button>Продолжение</button><iframe tabindex="-1" aria-hidden="true" srcdoc="<h2>Скрыто</h2>"></iframe><img alt="" src="/slow">`,
     );
   });
   server.listen(0, "127.0.0.1");
@@ -84,6 +84,8 @@ test("a delayed image does not hold up reading and an aria-hidden frame stays pr
   const address = server.address();
   if (!address || typeof address === "string") throw Error("No port");
   const { call, close } = await connect(
+    "--mode",
+    "test",
     "--url",
     `http://127.0.0.1:${address.port}/`,
     "--local-only",
@@ -102,6 +104,16 @@ test("a delayed image does not hold up reading and an aria-hidden frame stays pr
         })
       ).result,
     ).toBe("not_found");
+    const focused = await call("reader_step", {
+      runId: reply.runId,
+      expectedStep: 1,
+      actionId: "tab",
+      command: "keyboard.press",
+      params: { key: "Tab" },
+    });
+    expect(JSON.stringify(focused.announcements), JSON.stringify(focused)).toContain("Продолжение");
+    expect(focused.limitations).toContain("resources_loading");
+    expect(focused.limitations).not.toContain("navigation_pending");
     await call("reader_finish", { runId: reply.runId });
   } finally {
     await close();

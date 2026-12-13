@@ -104,6 +104,7 @@ const autoAttach = {
 };
 
 export class FrameSource {
+  navigationPending = false;
   private sessions = new Map<string, string>();
   private setup = new Set<Promise<void>>();
   private contexts = new Map<string, Promise<number>>();
@@ -113,6 +114,16 @@ export class FrameSource {
     private limits: Set<string>,
     private viewport: () => number[],
   ) {
+    // isLoadingMainFrame() stays true for pending images even after DOM ready.
+    // Block actions while the document itself is being replaced.
+    page.on("did-start-navigation", (event) => {
+      if (event.isMainFrame && !event.isSameDocument) this.navigationPending = true;
+    });
+    const ready = () => {
+      this.navigationPending = false;
+    };
+    page.on("dom-ready", ready);
+    page.on("did-stop-loading", ready);
     page.debugger.on("message", (_event, method, params) => {
       if (method === "Target.attachedToTarget" && params.targetInfo.type === "iframe") {
         const session = params.sessionId;

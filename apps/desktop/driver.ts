@@ -148,7 +148,7 @@ export class Driver {
       limitations: [
         ...this.limits,
         ...this.treeLimits,
-        ...(this.win.webContents.isLoadingMainFrame()
+        ...(this.frames.navigationPending
           ? ["navigation_pending"]
           : this.win.webContents.isLoading()
             ? ["resources_loading"]
@@ -194,7 +194,7 @@ export class Driver {
 
   private async dispatch({ key, target }: NonNullable<Outcome["input"]>, op: Operation) {
     const page = this.win.webContents;
-    if (page.isLoadingMainFrame() || this.documentChanged) return "focus_unavailable";
+    if (this.frames.navigationPending || this.documentChanged) return "focus_unavailable";
     if (key === "browser.back" || key === "browser.forward") {
       const history = page.navigationHistory;
       const index = history.getActiveIndex() + (key === "browser.back" ? -1 : 1);
@@ -240,7 +240,7 @@ export class Driver {
       target &&
       (!(await this.frames.matchesFocus(target, edit)) ||
         this.documentChanged ||
-        page.isLoadingMainFrame())
+        this.frames.navigationPending)
     )
       return "focus_unavailable";
     if (edit && target) {
@@ -299,15 +299,11 @@ export class Driver {
     let lastSample = 0;
     while (Date.now() < deadline) {
       await delay(40);
-      if (
-        !this.documentChanged &&
-        !this.win.webContents.isLoadingMainFrame() &&
-        lastSample < this.changedAt
-      ) {
+      if (!this.documentChanged && !this.frames.navigationPending && lastSample < this.changedAt) {
         lastSample = Date.now();
         await this.observe();
       }
-      if (Date.now() - this.changedAt >= 150 && !this.win.webContents.isLoadingMainFrame()) break;
+      if (Date.now() - this.changedAt >= 150 && !this.frames.navigationPending) break;
     }
     const updated = await this.update();
     if (action.input.key === "Focus" && action.input.target && updated !== "document_changed") {
