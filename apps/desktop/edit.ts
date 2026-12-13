@@ -14,19 +14,61 @@ type Position = {
 
 // Runs in a named isolated world. The node comes from the current AX snapshot.
 // No user source code, selectors or field text cross this boundary.
-function monitorField(this: HTMLInputElement | HTMLTextAreaElement) {
+function monitorField(this: HTMLElement) {
   const field = this;
+  const control =
+    field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field : null;
+  // Rich text uses a document-wide selection. Do not edit complex widgets
+  // or ranges that touch another editing host.
+  const richSelection = () => {
+    const selection = document.getSelection();
+    if (
+      !field.isContentEditable ||
+      !field.hasAttribute("contenteditable") ||
+      field.parentElement?.isContentEditable ||
+      document.designMode === "on" ||
+      field !== document.activeElement ||
+      field.shadowRoot ||
+      !selection ||
+      selection.rangeCount !== 1 ||
+      !field.contains(selection.anchorNode) ||
+      !field.contains(selection.focusNode)
+    )
+      return null;
+    for (const element of field.querySelectorAll("*")) {
+      if (
+        !(element instanceof HTMLElement) ||
+        !element.isContentEditable ||
+        element.shadowRoot ||
+        element.matches(
+          "input,textarea,select,button,iframe,object,embed,script,style,template,[hidden],[inert],[contenteditable],[tabindex],[aria-hidden=true i],[aria-disabled=true i],[aria-readonly=true i]",
+        )
+      )
+        return null;
+      const style = getComputedStyle(element);
+      if (
+        style.display === "none" ||
+        style.visibility !== "visible" ||
+        style.contentVisibility === "hidden" ||
+        style.opacity === "0" ||
+        style.getPropertyValue("-webkit-text-security") !== "none"
+      )
+        return null;
+    }
+    return selection;
+  };
   const eligible = () =>
-    (field instanceof HTMLTextAreaElement ||
-      (field instanceof HTMLInputElement && ["text", "search"].includes(field.type))) &&
     field.isConnected &&
     field.matches(":focus") &&
     document.hasFocus() &&
-    !field.readOnly &&
     !field.matches(":disabled") &&
     field.getAttribute("aria-readonly") !== "true" &&
     field.getAttribute("aria-disabled") !== "true" &&
-    getComputedStyle(field).getPropertyValue("-webkit-text-security") === "none";
+    getComputedStyle(field).getPropertyValue("-webkit-text-security") === "none" &&
+    (control
+      ? !control.readOnly &&
+        (control instanceof HTMLTextAreaElement || ["text", "search"].includes(control.type))
+      : !!richSelection());
   if (!eligible()) return null;
 
   // Native undo/redo history is shared by the document. Blink can deliver
@@ -46,7 +88,17 @@ function monitorField(this: HTMLInputElement | HTMLTextAreaElement) {
   function before(event: InputEvent) {
     if (!event.isTrusted) return;
     pending = event;
-    if (!eligible() || event.composedPath()[0] !== field) block(event);
+    if (
+      !eligible() ||
+      event.composedPath()[0] !== field ||
+      (!control &&
+        event
+          .getTargetRanges()
+          .some(
+            (range) => !field.contains(range.startContainer) || !field.contains(range.endContainer),
+          ))
+    )
+      block(event);
   }
   function input(event: Event) {
     if (event.isTrusted && event.composedPath()[0] === field) changed = true;
@@ -69,20 +121,54 @@ function monitorField(this: HTMLInputElement | HTMLTextAreaElement) {
     for (const _ of segmenter.segment(text)) n++;
     return n;
   };
+  // Range.toString() drops BR and block boundaries. Walk up to the active
+  // endpoint without moving the caret or rewriting the site's markup.
+  function richPrefix(selection: Selection) {
+    let prefix = "";
+    const block = (node: Node) =>
+      node instanceof HTMLElement &&
+      ["block", "list-item"].includes(getComputedStyle(node).display);
+    const visit = (node: Node): boolean => {
+      const at = node === selection.focusNode;
+      if (node instanceof Text)
+        prefix += at ? node.data.slice(0, selection.focusOffset) : node.data;
+      else if (node instanceof HTMLBRElement && node.nextSibling) prefix += "\n";
+      else {
+        let index = 0;
+        for (const child of node.childNodes) {
+          if (at && index++ === selection.focusOffset) return true;
+          if (child.previousSibling && (block(child) || block(child.previousSibling)))
+            prefix += "\n";
+          if (visit(child)) return true;
+        }
+      }
+      return at;
+    };
+    visit(field);
+    return prefix;
+  }
   return {
     close,
     position(): Position | null {
-      if (!eligible() || field.selectionStart === null || field.selectionEnd === null) return null;
-      const start = field.selectionStart;
-      const end = field.selectionEnd;
-      const focus = field.selectionDirection === "backward" ? start : end;
-      const value = field.value;
-      const prefix = value.slice(0, focus);
+      if (!eligible()) return null;
+      let prefix: string;
+      let selected: number;
+      if (control) {
+        const { selectionStart: start, selectionEnd: end, selectionDirection, value } = control;
+        if (start === null || end === null) return null;
+        prefix = value.slice(0, selectionDirection === "backward" ? start : end);
+        selected = count(value.slice(start, end));
+      } else {
+        const selection = document.getSelection();
+        if (!selection) return null;
+        prefix = richPrefix(selection);
+        selected = count(selection.toString());
+      }
       return {
         line: prefix.split("\n").length,
         column: count(prefix.slice(prefix.lastIndexOf("\n") + 1)) + 1,
-        selected: count(value.slice(start, end)),
-        multiline: field instanceof HTMLTextAreaElement,
+        selected,
+        multiline: !(field instanceof HTMLInputElement),
         changed,
       };
     },

@@ -271,6 +271,9 @@ export class FrameSource {
           functionDeclaration: `function(ordinary) {
           if (!this.matches(':focus') || !this.ownerDocument.hasFocus() || this.matches(':disabled') || this.closest('[inert]')) return false;
           if (!ordinary) return true;
+          if (this instanceof HTMLElement && this.hasAttribute("contenteditable") &&
+            this.isContentEditable && !this.parentElement?.isContentEditable &&
+            !(this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement)) return true;
           return !this.readOnly && (this instanceof HTMLTextAreaElement ||
             (this instanceof HTMLInputElement && ['text','search'].includes(this.type)));
         }`,

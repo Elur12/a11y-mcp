@@ -85,7 +85,7 @@ export const editCommands = [
   entry(
     "lineBreak",
     ["Return"],
-    "Insert a line break in a textarea.",
+    "Insert a line break in a textarea or standard editing host.",
     shortcuts,
     "unsupported_action",
   ),

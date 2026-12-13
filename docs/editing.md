@@ -3,8 +3,9 @@
 Use a synthetic form in `--mode test`. Discover the commands with
 `reader_commands` and `{"group":"edit"}`. The usual `reader_step` arguments
 apply. The virtual cursor and keyboard focus must point at the same editable
-text or search input or textarea. Confirm this with `read.cursor` and
-`read.focus`. Passwords, read-only controls and rich-text editors are excluded.
+text input, search input, textarea or standard HTML `contenteditable` host.
+Confirm this with `read.cursor` and `read.focus`. Passwords and read-only
+controls are excluded.
 
 ## Replace part of a field
 
@@ -31,7 +32,7 @@ text or search input or textarea. Confirm this with `read.cursor` and
 | `edit.selectAll` | Select the entire field |
 | `edit.deleteBackward` / `edit.deleteForward` | Delete the selection or one adjacent character |
 | `edit.deleteWordBackward` / `edit.deleteWordForward` | Delete the selection or to a word boundary |
-| `edit.lineBreak` | Insert a newline in a textarea |
+| `edit.lineBreak` | Insert a newline in a textarea or a line break in an editing host |
 | `edit.undo` / `edit.redo` | Request browser history in the focused field |
 
 For one extending movement, insert `select.` after `edit.`, as in
@@ -39,6 +40,17 @@ For one extending movement, insert `select.` after `edit.`, as in
 [VoiceOver text guide](https://support.apple.com/guide/voiceover/text-commands-cpvokys06/10/mac/27)
 and [Mac shortcut guide](https://support.apple.com/en-us/102650) provide
 the key references. The implementation uses Chromium editor commands.
+
+## Editable HTML
+
+The same commands work in a focused `contenteditable="plaintext-only"`
+or `contenteditable="true"` host with ordinary HTML formatting. The reader
+checks the selection endpoints and the browser's intended edit ranges
+against the current host. Nested editors, embedded form controls, hidden
+content and selections extending outside the host block editing.
+Rich-text positions approximate line breaks at block boundaries and
+`br` elements. The reader delegates formatting and undo to Chromium.
+Custom editors using their own document models may behave differently.
 
 ## Limits
 

@@ -279,7 +279,15 @@ export function snapshot(
       return;
     }
     visited.add(key);
-    const role = text(node.role);
+    // A standalone contenteditable without an ARIA role is a focusable generic AX node.
+    // Treat its descendants as field contents, just like those of an HTML textarea.
+    const rawRole = text(node.role);
+    const role =
+      rawRole === "generic" &&
+      property(node, "focusable")?.value &&
+      property(node, "editable")?.value
+        ? "textbox"
+        : rawRole;
     if (
       (frames.has(role) && !node.frameLoaded && !node.ignored) ||
       role === "RootWebArea" ||
