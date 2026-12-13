@@ -9,7 +9,8 @@ arguments. Start a fresh conversation so the agent has no previous observations.
 Keep other browsing and source tools out of the reader task.
 After a rebuild, reconnect the MCP server in the client. A fresh chat may
 reuse an existing stdio process. Check `reader_commands` with
-`{"group":"rotor"}` to confirm that all six rotor operations are listed.
+`{"group":"table","query":"table.summary"}` to confirm that the extended
+navigation commands are available.
 
 ## Codex
 
@@ -60,6 +61,7 @@ Set `enabled` to `false` or remove the entry to disconnect.
 | Agent through an SDK client on macOS | [One independent demo and handoff](../prompts/validation.md) |
 | Codex desktop on macOS | Four separate chats used only the reader MCP on a public travel site. Verified headings, backward navigation, Tab and Shift+Tab, focus transfer, opening a regional page and restarting |
 | Codex desktop with the expanded catalog | A new chat used only reader tools to filter and select a level-one heading, spell the first word, find a button and return with Quick Nav, then enter and leave a landmark. Eleven steps, no activation. The main document reported a skipped frame |
+| Codex desktop after nested frame support | A fresh chat on [Путешествуем.рф](https://путешествуем.рф/) read the title, found the first heading with Russian Quick Nav, entered the RUSSPASS frame through the rotor and heard a search field and buttons. Returning to spot 0 restored the heading. Fifteen steps, no activation or typing. One button was announced without a name |
 | Claude Code 2.1.219 and OpenCode 1.18.32 on macOS | Both CLIs used all five tools on the demo and in read mode on a live site. A [scripted local provider](../tests/clients/README.md) selected the commands |
 | Session interruption | [SDK tests](../tests/e2e/lifecycle.test.ts) cover cancellation during a load, a closing window, client disconnect and profile cleanup. Manual cancellation in each chat client and Windows client setup remain unverified |
 

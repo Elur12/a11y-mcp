@@ -80,9 +80,15 @@ permissions. The model cannot change them.
 | `--url http://localhost:5173/checkout --local-only` | Restrict page traffic to that local origin |
 | `--url http://192.168.1.50:8080 --local-only --mode test --fixture sampleA=123` | Use a LAN test page with one permitted sample |
 
-Navigation stays on the original scheme, host and port. Without `--local-only`,
-a LAN site can also use public HTTPS dependencies. Other private origins,
-embedded frames, popups and downloads are blocked.
+By default, the main window stays on the original scheme, host and port.
+Add `--allow-origin https://booking.example.org` once per extra public HTTPS
+origin needed for a journey. Frames follow the resource policy. Public HTTPS
+dependencies are available to LAN pages too. With `--local-only`, serve all
+content from the same local origin and omit `--allow-origin`. Other private
+origins, popups and downloads remain blocked. See [data flow](PRIVACY.md).
+
+The default budget is 60 steps and five minutes. For a longer session, add
+`--max-steps 300 --minutes 20`. The upper limits are 1,000 steps and 60 minutes.
 
 ### First task on your site
 
@@ -110,19 +116,22 @@ close with `rotor.cancel`.
 
 ## What is implemented
 
-- Five [MCP tools](docs/protocol.md) and 67 [simulated operations](packages/commands/index.ts)
-  in the Russian `vo-web-ru@1` profile. A seven-category rotor, nested groups,
-  two Quick Nav modes, text search, focus checks and phrase repeat.
+- Five [MCP tools](docs/protocol.md) and [209 operations](docs/voiceover-coverage.md)
+  in the Russian `vo-web-ru@1` profile. Choose from 26 rotor categories, bind
+  Quick Nav letters in English or Russian and save up to ten numbered spots.
+- Enter nested frames and groups, inspect a modal dialog, check the active
+  option in a widget and follow [live announcements](docs/live.md).
+- Read [tables and grids](docs/tables.md) by cell, header, row or column.
+  In test mode, navigate browser history, select page text, [edit a test field](docs/editing.md)
+  or try a supported HTML drag. Only configured samples can be typed.
 - [Read by character, word, line, sentence or paragraph](docs/protocol.md#reading-in-smaller-units)
   or request one item per step in a reading sequence. Line breaks depend on Chromium.
-- A fresh window per run, up to 60 steps and five minutes. Duplicate action IDs
-  with identical input reuse a result. Only preconfigured samples can be entered
-  into ordinary text inputs.
+- A fresh window per run. Duplicate action IDs with identical input reuse a result.
 - The [experiment](docs/experiment.md) separates focus movement from field
   descriptions. [Validation notes](prompts/validation.md) cover the first independent handoff.
-- Complex widgets, tables and live regions have partial support.
-  Field values are suppressed. See the
-  [tested combinations](examples/clients.md#checks).
+- The [coverage matrix](docs/voiceover-coverage.md) distinguishes simulated,
+  partial and missing behavior. Chromium may omit inaccessible controls, unrendered
+  rows and brief announcements. See the [tested combinations](examples/clients.md#checks).
 
 [Contributing](CONTRIBUTING.md) · [Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [Third-party notices](THIRD_PARTY_NOTICES)
 

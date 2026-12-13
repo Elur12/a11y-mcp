@@ -24,12 +24,22 @@ transfer focus with `focus.toCursor`, and confirm with `read.focus` before
 using `item.activate` in test mode. Check the header and data again afterward.
 A declared sort order alone cannot establish that the rows changed order.
 
+## Dragging a column
+
+In test mode, call `drag.mark` on a visible column header with explicit
+`draggable="true"`. Move to a second header in that table, then request
+`drag.before` or `drag.after`. For a general drop in the same document, use
+`drag.drop`. To forget a mark, use `drag.cancel`. These commands simulate HTML
+drag events with an initially empty transfer object. The page can reject them.
+Check actual header order afterward. Files, native dragging and arbitrary
+coordinates are unavailable.
+
 ## Limits
 
 Navigation follows rows and cells exposed by Chromium in the nearest table,
 grid or treegrid. It skips unrendered entries, keeps the entry coordinate across
-merged cells and stops at `end_of_group`. It cannot load missing rows or reorder
-columns directly. Explicit HTML header references take precedence over scope,
+merged cells and stops at `end_of_group`. Moving the virtual cursor cannot
+load missing rows or reorder columns. Explicit HTML header references take precedence over scope,
 header roles and cell positions. Unusual header associations can differ from
 native VoiceOver. Conflicting row indexes or overlapping explicit cell positions
 can return `table_structure_unavailable`. If metadata is unavailable, coordinates
