@@ -11,16 +11,52 @@ type Position = {
   multiline: boolean;
   changed: boolean;
 };
+type Guard = "whole" | "backward" | "forward" | null;
 
 // Runs in a named isolated world. The node comes from the current AX snapshot.
 // No user source code, selectors or field text cross this boundary.
-function monitorField(this: HTMLElement) {
+function monitorField(this: HTMLElement, guard: Guard) {
   const field = this;
   const control =
     field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field : null;
-  // Rich text uses a document-wide selection. Do not edit complex widgets
-  // or ranges that touch another editing host.
-  const richSelection = () => {
+  // Both the document selection and Blink's proposed edit have to stay
+  // in one editable run. Checking the endpoints alone misses whole mentions.
+  function safeRange(range: AbstractRange, inserts: HTMLElement[]) {
+    if (!field.contains(range.startContainer) || !field.contains(range.endContainer)) return false;
+    if (!inserts.length) return true;
+    try {
+      const live = document.createRange();
+      live.setStart(range.startContainer, range.startOffset);
+      live.setEnd(range.endContainer, range.endOffset);
+      if (live.collapsed !== range.collapsed) return false;
+      return !inserts.some(
+        (insert) =>
+          insert.contains(range.startContainer) ||
+          insert.contains(range.endContainer) ||
+          live.intersectsNode(insert),
+      );
+    } catch {
+      // The page can rewrite a StaticRange's nodes during beforeinput.
+      return false;
+    }
+  }
+  // Editors often remove a mention on keydown, before any beforeinput
+  // event. Do not send a destructive key at the edge of such an insert.
+  function protectedAction(range: Range, inserts: HTMLElement[]) {
+    if (!guard || !inserts.length) return false;
+    if (guard === "whole") return true;
+    if (!range.collapsed) return false;
+    const backward = guard === "backward";
+    const adjacent = backward
+      ? inserts.findLast((insert) => range.comparePoint(insert, 0) < 0)
+      : inserts.find((insert) => range.comparePoint(insert, 0) > 0);
+    if (!adjacent) return false;
+    const gap = range.cloneRange();
+    if (backward) gap.setStartAfter(adjacent);
+    else gap.setEndBefore(adjacent);
+    return gap.toString().length === 0;
+  }
+  function richHost() {
     const selection = document.getSelection();
     if (
       !field.isContentEditable ||
@@ -30,21 +66,25 @@ function monitorField(this: HTMLElement) {
       field !== document.activeElement ||
       field.shadowRoot ||
       !selection ||
-      selection.rangeCount !== 1 ||
-      !field.contains(selection.anchorNode) ||
-      !field.contains(selection.focusNode)
+      selection.rangeCount !== 1
     )
       return null;
+    const inserts: HTMLElement[] = [];
     for (const element of field.querySelectorAll("*")) {
       if (
         !(element instanceof HTMLElement) ||
-        !element.isContentEditable ||
         element.shadowRoot ||
         element.matches(
-          "input,textarea,select,button,iframe,object,embed,script,style,template,[hidden],[inert],[contenteditable],[tabindex],[aria-hidden=true i],[aria-disabled=true i],[aria-readonly=true i]",
+          "input,textarea,select,button,iframe,object,embed,script,style,template,[hidden],[inert],[tabindex],[role=textbox i],[role=searchbox i],[role=combobox i],[aria-hidden=true i],[aria-disabled=true i],[aria-readonly=true i]",
         )
       )
         return null;
+      if (element.isContentEditable !== element.parentElement?.isContentEditable) {
+        // A nested editing host is a different target. Only explicit,
+        // non-editable islands are safe to navigate around.
+        if (element.contentEditable !== "false") return null;
+        inserts.push(element);
+      }
       const style = getComputedStyle(element);
       if (
         style.display === "none" ||
@@ -55,27 +95,41 @@ function monitorField(this: HTMLElement) {
       )
         return null;
     }
-    return selection;
-  };
-  const eligible = () =>
+    return { selection, inserts };
+  }
+  const focused = () =>
     field.isConnected &&
     field.matches(":focus") &&
     document.hasFocus() &&
     !field.matches(":disabled") &&
-    field.getAttribute("aria-readonly") !== "true" &&
-    field.getAttribute("aria-disabled") !== "true" &&
+    !field.closest(
+      "[hidden],[inert],[aria-hidden=true i],[aria-readonly=true i],[aria-disabled=true i]",
+    ) &&
+    field.checkVisibility({
+      opacityProperty: true,
+      visibilityProperty: true,
+      contentVisibilityAuto: true,
+    }) &&
     getComputedStyle(field).getPropertyValue("-webkit-text-security") === "none" &&
-    (control
-      ? !control.readOnly &&
-        (control instanceof HTMLTextAreaElement || ["text", "search"].includes(control.type))
-      : !!richSelection());
-  if (!eligible()) return null;
+    (!control ||
+      (!control.readOnly &&
+        (control instanceof HTMLTextAreaElement || ["text", "search"].includes(control.type))));
+  if (!focused()) return null;
 
   // Native undo/redo history is shared by the document. Blink can deliver
   // beforeinput to a previously edited field even when a different one has focus.
   let blocked = false;
   let pending: InputEvent | undefined;
   let changed = false;
+  let saved: { range: Range; backward: boolean } | undefined;
+  // A custom editor can cancel the browser default and update its own
+  // nodes without firing a trusted input. Observe activity, never text.
+  const observer = control
+    ? null
+    : new MutationObserver(() => {
+        changed = true;
+      });
+  observer?.observe(field, { childList: true, subtree: true, characterData: true });
   function block(event: InputEvent) {
     blocked = true;
     event.preventDefault();
@@ -86,17 +140,19 @@ function monitorField(this: HTMLElement) {
     if (pending?.eventPhase) block(pending);
   }
   function before(event: InputEvent) {
-    if (!event.isTrusted) return;
+    if (!event.isTrusted || event.defaultPrevented) return;
     pending = event;
+    if (!focused() || event.composedPath()[0] !== field) return block(event);
+    if (control) return;
+    const host = richHost();
+    const ranges = event.getTargetRanges();
     if (
-      !eligible() ||
-      event.composedPath()[0] !== field ||
-      (!control &&
-        event
-          .getTargetRanges()
-          .some(
-            (range) => !field.contains(range.startContainer) || !field.contains(range.endContainer),
-          ))
+      !host ||
+      !safeRange(host.selection.getRangeAt(0), host.inserts) ||
+      ranges.some((range) => !safeRange(range, host.inserts)) ||
+      (host.inserts.length &&
+        (event.inputType.startsWith("history") ||
+          (event.inputType.startsWith("delete") && !ranges.some((range) => !range.collapsed))))
     )
       block(event);
   }
@@ -106,12 +162,15 @@ function monitorField(this: HTMLElement) {
   function close() {
     window.removeEventListener("beforeinput", before, true);
     window.removeEventListener("beforeinput", before);
+    field.removeEventListener("beforeinput", before);
     field.removeEventListener("blur", blur);
     window.removeEventListener("input", input, true);
+    observer?.disconnect();
     window.clearTimeout(timer);
   }
   window.addEventListener("beforeinput", before, true);
   window.addEventListener("beforeinput", before);
+  field.addEventListener("beforeinput", before);
   field.addEventListener("blur", blur);
   window.addEventListener("input", input, true);
   const timer = window.setTimeout(close, 5000);
@@ -130,7 +189,8 @@ function monitorField(this: HTMLElement) {
       ["block", "list-item"].includes(getComputedStyle(node).display);
     const visit = (node: Node): boolean => {
       const at = node === selection.focusNode;
-      if (node instanceof Text)
+      if (node instanceof HTMLElement && node.contentEditable === "false") prefix += "\uFFFC";
+      else if (node instanceof Text)
         prefix += at ? node.data.slice(0, selection.focusOffset) : node.data;
       else if (node instanceof HTMLBRElement && node.nextSibling) prefix += "\n";
       else {
@@ -149,18 +209,34 @@ function monitorField(this: HTMLElement) {
   }
   return {
     close,
-    position(): Position | null {
-      if (!eligible()) return null;
+    position(): Position | null | "blocked" {
+      if (!focused()) return blocked ? "blocked" : null;
       let prefix: string;
       let selected: number;
       if (control) {
+        if (blocked) return "blocked";
         const { selectionStart: start, selectionEnd: end, selectionDirection, value } = control;
         if (start === null || end === null) return null;
         prefix = value.slice(0, selectionDirection === "backward" ? start : end);
         selected = count(value.slice(start, end));
       } else {
-        const selection = document.getSelection();
-        if (!selection) return null;
+        const host = richHost();
+        if (!host) return "blocked";
+        const { selection, inserts } = host;
+        const range = selection.getRangeAt(0);
+        if (!safeRange(range, inserts)) {
+          // A native Shift movement can cross a chip. Roll back the
+          // selection only while the original range is still safe.
+          if (saved && !changed && safeRange(saved.range, inserts)) {
+            const { startContainer, startOffset, endContainer, endOffset } = saved.range;
+            if (saved.backward)
+              selection.setBaseAndExtent(endContainer, endOffset, startContainer, startOffset);
+            else selection.setBaseAndExtent(startContainer, startOffset, endContainer, endOffset);
+          }
+          return "blocked";
+        }
+        if (blocked || (!saved && protectedAction(range, inserts))) return "blocked";
+        saved = { range: range.cloneRange(), backward: selection.direction === "backward" };
         prefix = richPrefix(selection);
         selected = count(selection.toString());
       }
@@ -172,8 +248,14 @@ function monitorField(this: HTMLElement) {
         changed,
       };
     },
-    blocked: () => blocked,
   };
+}
+
+function guardFor(command: string): Guard {
+  if (["edit.selectAll", "edit.undo", "edit.redo"].includes(command)) return "whole";
+  if (["edit.deleteBackward", "edit.deleteWordBackward"].includes(command)) return "backward";
+  if (["edit.deleteForward", "edit.deleteWordForward"].includes(command)) return "forward";
+  return null;
 }
 
 function silent(result: string) {
@@ -233,6 +315,7 @@ export class Editor {
       const { result } = await send("Runtime.callFunctionOn", {
         objectId: object.objectId,
         functionDeclaration: monitorField.toString(),
+        arguments: [{ value: guardFor(command) }],
         objectGroup,
       });
       monitor = result?.objectId;
@@ -240,8 +323,7 @@ export class Editor {
       const position = async (): Promise<Position | null | "blocked"> => {
         const { result } = await send("Runtime.callFunctionOn", {
           objectId: monitor,
-          functionDeclaration:
-            "function() { return this.blocked() ? 'blocked' : this.position(); }",
+          functionDeclaration: "function() { return this.position(); }",
           returnByValue: true,
         });
         return result?.value ?? null;

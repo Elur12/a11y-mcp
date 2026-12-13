@@ -43,14 +43,24 @@ the key references. The implementation uses Chromium editor commands.
 
 ## Editable HTML
 
-The same commands work in a focused `contenteditable="plaintext-only"`
-or `contenteditable="true"` host with ordinary HTML formatting. The reader
-checks the selection endpoints and the browser's intended edit ranges
-against the current host. Nested editors, embedded form controls, hidden
-content and selections extending outside the host block editing.
-Rich-text positions approximate line breaks at block boundaries and
-`br` elements. The reader delegates formatting and undo to Chromium.
-Custom editors using their own document models may behave differently.
+The reader supports focused `contenteditable="plaintext-only"` and
+`contenteditable="true"` hosts with nested formatting. You can edit text
+on either side of a non-editable insert such as a mention wrapped in
+`contenteditable="false"`. Each insert counts as one character, regardless
+of its label. Line breaks are approximate at block boundaries and `br` elements.
+
+The selection and Chromium's proposed edit ranges must stay in the host
+and clear of inserts. A selection that crosses an insert returns
+`focus_unavailable`. The reader restores the previous range when it is
+still safe. Select all, undo and redo are unavailable in hosts with inserts
+because they can affect protected content. Nested editing hosts, embedded
+form controls and hidden content also block editing.
+
+Editors can handle `beforeinput` themselves and transform a fixture. The
+reader observes changes to the host's text nodes and children during the
+command. It reports the resulting caret and selection counts without
+returning the text. An editor with an asynchronous update or a separate
+document model may require a later `edit.position` check.
 
 ## Limits
 
