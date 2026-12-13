@@ -10,6 +10,21 @@ export const controls = new Set([
   "tab",
   "menuitem",
   "option",
+  "DisclosureTriangle",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "treeitem",
+  "slider",
+  "scrollbar",
+  "listbox",
+  "tree",
+  "menu",
+  "tablist",
+  "menubar",
+  "toolbar",
+  "grid",
+  "treegrid",
+  "gridcell",
 ]);
 
 export const landmarks = new Set([
@@ -24,3 +39,29 @@ export const landmarks = new Set([
 ]);
 export const tables = new Set(["table", "grid", "treegrid"]);
 export const cells = new Set(["cell", "gridcell", "columnheader", "rowheader"]);
+
+export const widgets = new Set([
+  "listbox",
+  "tree",
+  "treeitem",
+  "tablist",
+  "radiogroup",
+  "menu",
+  "menubar",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "slider",
+  "scrollbar",
+  "toolbar",
+  "DisclosureTriangle",
+  "MenuListPopup",
+  "progressbar",
+  "meter",
+  "tabpanel",
+  "switch",
+  "combobox",
+  "grid",
+  "treegrid",
+]);
+export const dialogs = new Set(["dialog", "alertdialog"]);
+export const frames = new Set(["Iframe", "IframePresentational", "iframe"]);

@@ -275,17 +275,20 @@ describe("Chromium AX projection", () => {
     ]);
   });
 
-  it.each(["Iframe", "dialog", "alertdialog"])("reports a coverage limit for %s", (role) => {
-    const tree = snapshot(
-      [
-        root("boundary"),
-        node("boundary", role, "", ["nested"]),
-        { ...node("nested", "button", "Never read"), properties: [property("focused", true)] },
-      ],
-      2,
-    );
-    expect(tree).toMatchObject({ limited: true, items: [], focus: null });
-  });
+  it.each(["Iframe", "IframePresentational", "iframe"])(
+    "reports a coverage limit for %s",
+    (role) => {
+      const tree = snapshot(
+        [
+          root("boundary"),
+          node("boundary", role, "", ["nested"]),
+          { ...node("nested", "button", "Never read"), properties: [property("focused", true)] },
+        ],
+        2,
+      );
+      expect(tree).toMatchObject({ limited: true, items: [], focus: null });
+    },
+  );
 
   it("scopes identity to a document and preserves tri-state controls", () => {
     const nodes = [
