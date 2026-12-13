@@ -95,18 +95,33 @@ Use test mode for this task. A virtual link search moves the reader cursor.
 `focus.toCursor` moves keyboard focus to the selected link. Check `read.focus`
 before `item.activate`. Read mode is sufficient to explore without opening links.
 
+### Explore without sending input
+
+> Use only `reader_*` and the announced text. Open the rotor and choose a
+> level-one heading. Spell its first word. Use Quick Nav to reach the next
+> button and return to the heading. Do not activate anything. Report the
+> phrases and limitations, then finish the run.
+
+Try this in read mode. Discover the `rotor` group through `reader_commands`.
+Use `rotor.open`, `rotor.filter` with `{"level":1}`, `rotor.select` and
+`text.word.spell`. After `quickNav.single`, use `quickNav.key` with
+`{"key":"b"}` then `{"key":"!"}`. On an empty preview, adjust the filter or
+close with `rotor.cancel`.
+
 ## What is implemented
 
-- Five [MCP tools](docs/protocol.md), 18 [simulated operations](packages/commands/index.ts)
-  and a Russian `vo-web-ru@1` profile. The agent can move among items, controls,
-  headings and links, inspect focus, repeat speech and use a limited keyboard.
+- Five [MCP tools](docs/protocol.md) and 67 [simulated operations](packages/commands/index.ts)
+  in the Russian `vo-web-ru@1` profile. A seven-category rotor, nested groups,
+  two Quick Nav modes, text search, focus checks and phrase repeat.
+- [Read by character, word, line, sentence or paragraph](docs/protocol.md#reading-in-smaller-units)
+  or request one item per step in a reading sequence. Line breaks depend on Chromium.
 - A fresh window per run, up to 60 steps and five minutes. Duplicate action IDs
   with identical input reuse a result. Only preconfigured samples can be entered
   into ordinary text inputs.
 - The [experiment](docs/experiment.md) separates focus movement from field
   descriptions. [Validation notes](prompts/validation.md) cover the first independent handoff.
-- Complex widgets, rotor navigation and full live-region semantics
-  are outside this first version. Field values are suppressed. See the
+- Complex widgets, tables and live regions have partial support.
+  Field values are suppressed. See the
   [tested combinations](examples/clients.md#checks).
 
 [Contributing](CONTRIBUTING.md) · [Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [Third-party notices](THIRD_PARTY_NOTICES)

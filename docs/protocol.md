@@ -38,7 +38,7 @@ other source of page information.
 
 | Navigation command | MCP operation | Effect |
 | --- | --- | --- |
-| VO-Home / VO-End | `item.first` / `item.last` | Read the first or last item in the current document |
+| VO-Home / VO-End | `item.first` / `item.last` | Read the first or last item in the current scope |
 | VO-Shift-Fn-F4 | `cursor.toFocus` | Move the virtual cursor to the active element |
 | VO-Fn-Command-F4 | `focus.toCursor` | Request browser focus on the current control or link in test mode |
 
@@ -51,6 +51,91 @@ Call `focus.toCursor`, then confirm the same name and role with `read.focus`.
 Only then call `item.activate`. Moving focus can run application code. If a
 handler redirects focus, the tool reports `focus_unavailable`. Check where
 focus went before deciding what to do next.
+
+## Structured browsing
+
+Use `reader_commands` with a `group` of `navigation`, `groups`, `rotor`, `quickNav`,
+`text`, `reading`, `search` or `keyboard`. Shortcuts are contextual. For example,
+`VO-Right` maps to `item.next` in navigation and `text.word.next` in text.
+All examples below are separate `reader_step` calls using a fresh action ID
+and the last returned step. Only supply the parameters listed for that operation.
+
+### Rotor
+
+| Command | Example `params` | What the reader announces |
+| --- | --- | --- |
+| `rotor.open` | `{"category":"headings"}` | Current matching item or first result, with category, position and count |
+| `rotor.filter` | `{"query":"отдых","level":2}` | First matching level-two heading containing the substring |
+| `rotor.item` | `{"direction":"next"}` | One further result, or the boundary |
+| `rotor.select` | omit | Chosen item under the virtual cursor, without activation |
+
+Omit the category to start at headings. Other categories are `links`,
+`landmarks`, `controls`, `tables`, `lists` and `images`. Use `rotor.category` with
+a category or a direction (`next` or `previous`) to switch and clear filters.
+Categories cycle, results stop at each end. A new filter replaces both fields.
+Use a query of up to 100 characters, a heading level from 1 to 6, or both.
+An empty query alone clears the filter.
+
+The [rotor](https://support.apple.com/guide/voiceover/voiceover-rotor-mchlp2719/mac)
+stays open on `not_found`. Change the filter or use `rotor.cancel` to leave
+without choosing. Other operations return `rotor_active` except `speech.repeat`.
+If the previewed target changes identity, `rotor_item_lost` closes the rotor.
+Start a new preview before selecting. No list or internal identifier crosses MCP.
+
+### Groups and search
+
+Initially the cursor traverses a linear reading order. At a container,
+`group.enter` moves to its first child. Within that scope `item.next`,
+`item.previous`, `item.first` and `item.last` visit direct children. Enter a
+nested group to traverse its children. Searches, the rotor and text reading
+can reach descendants inside the active scope. After such a jump, stepping
+from a deeper descendant follows linear order until a direct child is reached.
+`group.exit` returns to the container and `group.exitAll` to the outermost
+entered group. Moving the cursor to focus outside the group clears the scope.
+
+Use `find.sameLevelHeading.next` from a heading or find lists, graphics, tables
+and blockquotes by type. Each has a reverse direction. `find.text` takes
+`{"query":"маршрут"}` and searches accessible names from the current item
+inclusive. `find.text.next` and `find.text.previous` visit other matching items.
+Matches are case-insensitive. Both searches and the rotor filter masked names.
+The query stays in the local reader session and is never typed on the site.
+
+### Quick Nav
+
+Both [Quick Nav](https://support.apple.com/guide/voiceover/quick-nav-vo27943/mac)
+modes start off and toggle independently. Call `quickNav.key` with the exact key
+in `params.key`. A disabled mode returns `quick_nav_off` and sends no text.
+
+- `quickNav.single` enables the fixed Latin key map for this profile.
+  Use `b` for buttons, `c` controls, `h` headings, `i` graphics, `l` links,
+  `m` the same role, `r` text fields, `s` static text, `t` tables, `w` landmarks
+  and `x` lists. Uppercase goes backwards. Use `123456` for heading levels
+  and `!@#$%^` for their reverse directions.
+- `quickNav.arrows` enables `Left` and `Right` for adjacent items and
+  `Right+Down` and `Left+Down` to enter and leave groups. `Right+Up` and
+  `Left+Up` cycle a separate category selector, starting at headings.
+  `Down` and `Up` immediately move in that category, including text units.
+  `Down+Up` uses the same test-mode and focus checks as `item.activate`.
+
+### Reading in smaller units
+
+Use `text.<unit>.<direction>` with `character`, `word`, `sentence`, `line` or
+`paragraph` and `current`, `next` or `previous`. For example,
+`text.word.next` moves one word. `text.word.spell` spells it in one phrase.
+A character is a grapheme cluster, including combining marks. These
+[reading commands](https://support.apple.com/guide/voiceover/text-commands-cpvokys06/10/mac/27)
+share a virtual position and never move a field caret. They read names and
+page text. Paragraphs can span inline links. Lines use matching Chromium
+text fragments when available, falling back to explicit line breaks within
+the item. Visual wrapping can differ. The reader hides field values and
+masks common token and URL patterns before splitting text.
+
+`read.fromCursor` starts with this item and proceeds to the end of the scope.
+`read.fromStart` starts at its first item and stops at the original cursor.
+Call `read.continue` for each additional item. This keeps the model in control
+of pacing and the step budget. `reader_listen` only waits for events.
+`read.stop` leaves the cursor on the last item read. Navigation or a new focus
+can stop the sequence. A missing end target returns `reading_interrupted`.
 
 ## Reading and input
 
