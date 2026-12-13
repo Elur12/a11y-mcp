@@ -114,10 +114,10 @@ test("edit real multiline text with grapheme counts, fixture replacement and nat
 test("guard redirected beforeinput, hidden fields and cursor or focus mismatches", async () => {
   await session("test", async (act, events) => {
     const tab = () => act("keyboard.press", "Tab");
-    await tab();
+    expect((await tab()).speech).toContain("Заметка");
     await act("find.control.next");
     expect((await act("edit.deleteBackward")).result).toBe("focus_unavailable");
-    await tab();
+    expect((await tab()).speech).toContain("Запрос");
     expect((await tab()).speech).toContain("Переход");
     expect((await act("keyboard.typeFixture", "sample")).result).toBe("focus_unavailable");
     expect((await act("read.focus")).speech).toContain("Приёмник");

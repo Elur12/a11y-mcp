@@ -312,7 +312,16 @@ export class Driver {
       }
       if (Date.now() - this.changedAt >= 150 && !this.frames.navigationPending) break;
     }
-    const updated = await this.update();
+    let updated = await this.update();
+    // A widget can handle Tab itself and focus its destination in a later task.
+    // Wait for the first observable change without ever dispatching a second key.
+    if (action.input.key === "Tab" || action.input.key === "Shift+Tab") {
+      const focusDeadline = Math.min(deadline, Date.now() + 500);
+      while (updated === "unchanged" && Date.now() < focusDeadline) {
+        await delay(50);
+        updated = await this.update();
+      }
+    }
     if (action.input.key === "Focus" && action.input.target && updated !== "document_changed") {
       if (updated === "cursor_lost") return this.reply(updated, after);
       if (
