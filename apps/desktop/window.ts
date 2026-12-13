@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { app, BrowserWindow, Menu, session } from "electron";
 import { permits, startProxy } from "../../packages/chromium/network.js";
 import type { Request } from "../../packages/protocol.js";
+import { FrameSource } from "./frames.js";
 
 export async function openWindow(
   { config, policy }: Extract<Request, { kind: "open" }>,
@@ -63,13 +65,23 @@ export async function openWindow(
     if (!ok) limits.add(top ? "navigation_blocked" : "resource_blocked");
     return ok;
   };
+  const frameAllowed = (url: string) => {
+    if (url === "about:blank" || url === "about:srcdoc") return true;
+    const target = URL.parse(url);
+    const ok =
+      !!policy &&
+      !!target &&
+      ["http:", "https:"].includes(target.protocol) &&
+      permits(policy, url, false);
+    if (!ok) limits.add("frame_blocked");
+    return ok;
+  };
   guest.webRequest.onBeforeRequest((request, done) => {
-    const top = request.resourceType === "mainFrame";
-    if (request.resourceType === "subFrame") {
-      limits.add("frame_blocked");
-      return done({ cancel: true });
-    }
-    done({ cancel: !allowed(request.url, top) });
+    const ok =
+      request.resourceType === "subFrame"
+        ? frameAllowed(request.url)
+        : allowed(request.url, request.resourceType === "mainFrame");
+    done({ cancel: !ok });
   });
 
   const win = new BrowserWindow({
@@ -100,10 +112,12 @@ export async function openWindow(
   });
   page.on("will-attach-webview", (event) => event.preventDefault());
   page.on("will-frame-navigate", (event) => {
-    if (!event.isMainFrame || !allowed(event.url, true)) event.preventDefault();
+    if (!(event.isMainFrame ? allowed(event.url, true) : frameAllowed(event.url)))
+      event.preventDefault();
   });
   page.on("will-redirect", (event) => {
-    if (!event.isMainFrame || !allowed(event.url, true)) event.preventDefault();
+    if (!(event.isMainFrame ? allowed(event.url, true) : frameAllowed(event.url)))
+      event.preventDefault();
   });
   page.on("will-prevent-unload", (event) => event.preventDefault());
   page.on("render-process-gone", () => app.exit(1));
@@ -118,8 +132,12 @@ export async function openWindow(
   }
   await page.debugger.sendCommand("Page.enable");
   await page.debugger.sendCommand("Page.setInterceptFileChooserDialog", { enabled: true });
-  await win.loadURL(config.url);
+  const frames = new FrameSource(page, limits, () => win.getContentSize());
+  await frames.attach();
+  // A slow tracker, frame or image need not hold up an already readable document.
+  const ready = new Promise<void>((resolve) => page.once("dom-ready", () => resolve()));
+  await Promise.race([win.loadURL(config.url), ready.then(() => delay(1200))]);
   win.show();
   page.focus();
-  return win;
+  return { win, frames };
 }

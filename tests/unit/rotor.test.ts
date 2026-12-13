@@ -109,7 +109,7 @@ it("filters by accessible name and level together and clears both with an empty 
 });
 
 it("cycles categories and clears the previous filter", () => {
-  const { run } = reader([
+  const { run, rotor } = reader([
     ...headings,
     ...links,
     item(7, "navigation", "Меню"),
@@ -118,6 +118,7 @@ it("cycles categories and clears the previous filter", () => {
     item(10, "list", "Города"),
     item(11, "image", "Карта"),
   ]);
+  rotor.configure(["headings", "links", "landmarks", "controls", "tables", "lists", "images"]);
   run("open");
   run("filter", { level: 3 });
   for (const name of ["Подробнее", "Меню", "Поиск", "Билеты", "Города", "Карта", "Куда поехать"]) {

@@ -1,4 +1,4 @@
-// Fixed Latin keys for this profile. These are reader commands, never raw page input.
+// The Latin map is the initial layout. These are reader commands, never raw page input.
 export const singleKeys = new Map([
   ["b", "button"],
   ["c", "control"],
@@ -32,3 +32,35 @@ export const quickKeys = [
   "Left+Up",
   "Right+Up",
 ];
+
+export const layouts = ["latin", "ru"] as const;
+export const quickTargets = [
+  "heading",
+  "link",
+  "control",
+  "landmark",
+  "table",
+  "list",
+  "graphic",
+  "frame",
+  "dialog",
+  "article",
+  "liveRegion",
+  "button",
+  "textField",
+  "checkbox",
+  "radio",
+  "treeitem",
+  "sameType",
+  "StaticText",
+  "invalid",
+  "text.character",
+  "text.word",
+  "text.line",
+  "text.sentence",
+  "text.paragraph",
+] as const;
+export const ruKeys = new Map(
+  [..."исршдькыецч"].map((key, i) => [key, [...singleKeys.values()][i]]),
+);
+export const reverseRu = '!"№;%:';

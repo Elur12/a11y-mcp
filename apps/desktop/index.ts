@@ -17,13 +17,12 @@ async function execute(request: Request) {
   if (request.kind === "open") {
     await app.whenReady();
     const limits = new Set<string>();
-    const window = await openWindow(request, limits);
-    driver = new Driver(window, request.config, limits);
+    const { win, frames } = await openWindow(request, limits);
+    driver = new Driver(win, request.config, limits, frames);
     return driver.start();
   }
   if (!driver) throw Error("no window");
-  if (request.kind === "step") return driver.step(request.operation);
-  return driver.listen(request.afterEvent, request.timeoutMs);
+  return driver.run(request);
 }
 
 // Only the parent has an IPC handle. No preload or renderer message channel.

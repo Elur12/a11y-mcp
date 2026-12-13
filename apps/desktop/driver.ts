@@ -1,16 +1,39 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { BrowserWindow } from "electron";
-import { type Item, snapshot } from "../../packages/chromium/ax.js";
+import { snapshot } from "../../packages/chromium/ax.js";
 import { type Operation, requiresInput } from "../../packages/commands/index.js";
-import type { Announcement, Launch, Observation } from "../../packages/protocol.js";
+import type { Announcement, Launch, Observation, Request } from "../../packages/protocol.js";
 import { type Outcome, Reader } from "../../packages/reader/index.js";
 import { redact } from "../../packages/reader/privacy.js";
+import { PageDrag } from "./drag.js";
+import { Editor } from "./edit.js";
+import type { FrameSource } from "./frames.js";
+import { PageSelection } from "./selection.js";
 
-const keyCodes = { Tab: 9, Enter: 13, Space: 32, End: 35 };
-const current = { command: "read.cursor", params: {} };
+const keyCodes = {
+  Tab: 9,
+  Enter: 13,
+  Space: 32,
+  End: 35,
+  Escape: 27,
+  ContextMenu: 93,
+  Home: 36,
+  ArrowLeft: 37,
+  ArrowUp: 38,
+  ArrowRight: 39,
+  ArrowDown: 40,
+  PageUp: 33,
+  PageDown: 34,
+};
 
 export class Driver {
   private reader!: Reader;
+  private editor: Editor;
+  private selection: PageSelection;
+  private drag: PageDrag;
+  private busy = false;
+  private sample?: Promise<void>;
+  private sampledAt = 0;
   private generation = 1;
   private documentChanged = false;
   private treeLimits: string[] = [];
@@ -22,12 +45,18 @@ export class Driver {
     private win: BrowserWindow,
     private config: Launch,
     private limits: Set<string>,
+    private frames: FrameSource,
   ) {
+    this.editor = new Editor(win, config.fixtures);
+    this.selection = new PageSelection(win);
+    this.drag = new PageDrag(win);
     const page = win.webContents;
     let url = new URL(page.getURL());
+    this.visited.add(url.href);
     const changeDocument = (next: URL) => {
       url = next;
       this.generation++;
+      this.visited.add(next.href);
       this.documentChanged = true;
     };
     page.on("did-navigate", (_event, target) => changeDocument(new URL(target)));
@@ -47,20 +76,52 @@ export class Driver {
     page.debugger.on("message", (_event, method) => {
       if (method === "Accessibility.nodesUpdated" || method === "Accessibility.loadComplete")
         this.changedAt = Date.now();
+      if (
+        method === "Accessibility.nodesUpdated" &&
+        this.reader &&
+        !this.busy &&
+        !this.documentChanged &&
+        !this.sample &&
+        Date.now() - this.sampledAt > 50
+      ) {
+        this.sampledAt = Date.now();
+        this.sample = this.observe().finally(() => {
+          this.sample = undefined;
+        });
+      }
       if (method === "Page.fileChooserOpened") this.limits.add("file_chooser_blocked");
     });
   }
 
-  private send(method: string, params?: Record<string, unknown>) {
-    return this.win.webContents.debugger.sendCommand(method, params);
+  private visited = new Set<string>();
+
+  private async observe() {
+    try {
+      const data = await this.tree();
+      if (!this.documentChanged) this.reader.observe(data);
+    } catch {
+      this.limits.add("live_sample_missed");
+    }
+  }
+
+  async run(request: Extract<Request, { kind: "step" | "listen" }>) {
+    this.busy = true;
+    try {
+      await this.sample;
+      return request.kind === "step"
+        ? await this.step(request.operation)
+        : await this.listen(request.afterEvent, request.timeoutMs);
+    } finally {
+      this.busy = false;
+    }
   }
 
   private async tree() {
     for (let attempt = 0; attempt < 2; attempt++) {
       const generation = this.generation;
-      const { nodes } = await this.send("Accessibility.getFullAXTree");
+      const nodes = await this.frames.nodes();
       if (generation !== this.generation) continue;
-      const tree = snapshot(nodes, generation);
+      const tree = snapshot(nodes, generation, this.visited);
       this.treeLimits = tree.limited ? ["partial_tree", ...(tree.skipped ?? [])] : [];
       if (!tree.items.length) this.treeLimits.push("no_readable_items");
       return tree;
@@ -69,7 +130,7 @@ export class Driver {
   }
 
   private record(outcome: Outcome) {
-    for (const phrase of outcome.speech.slice(0, 12)) {
+    for (const phrase of outcome.speech.slice(0, 128)) {
       const text = redact(phrase).replace(/\s+/gu, " ").trim();
       if (text.length > 1000) this.limits.add("speech_truncated");
       this.events.push({ event: ++this.sequence, text: text.slice(0, 1000), origin: "site" });
@@ -87,14 +148,18 @@ export class Driver {
       limitations: [
         ...this.limits,
         ...this.treeLimits,
-        ...(this.win.webContents.isLoadingMainFrame() ? ["navigation_pending"] : []),
+        ...(this.win.webContents.isLoadingMainFrame()
+          ? ["navigation_pending"]
+          : this.win.webContents.isLoading()
+            ? ["resources_loading"]
+            : []),
       ],
     };
   }
 
   async start() {
     this.reader = new Reader(await this.tree());
-    this.record(this.reader.perform(current));
+    this.record(this.reader.initial());
     return this.reply("started", 0);
   }
 
@@ -102,14 +167,19 @@ export class Driver {
     const next = await this.tree();
     if (this.documentChanged) {
       this.documentChanged = false;
-      this.reader = new Reader(next);
-      this.record(this.reader.perform(current));
+      this.reader = new Reader(next, this.reader.settings);
+      this.editor.reset();
+      this.selection = new PageSelection(this.win);
+      this.drag.reset();
+      this.record(this.reader.initial());
       return "document_changed";
     }
-    return this.record(this.reader.refresh(next));
+    const updated = this.reader.refresh(next);
+    if (["focus_changed", "cursor_lost"].includes(updated.result)) this.editor.reset();
+    return this.record(updated);
   }
 
-  async listen(after: number, timeoutMs: number) {
+  private async listen(after: number, timeoutMs: number) {
     const until = Date.now() + timeoutMs;
     for (;;) {
       const change = await this.update();
@@ -122,69 +192,88 @@ export class Driver {
     return this.reply("timeout", after);
   }
 
-  // Inspect only the active element. No selector or code can be provided by the caller.
-  private async matchesFocus(target: Item, ordinaryText: boolean) {
-    if (!target.backend) return false;
-    const { root } = await this.send("DOM.getDocument", { depth: 0 });
-    const { nodeId } = await this.send("DOM.querySelector", {
-      nodeId: root.nodeId,
-      selector: ":focus",
-    });
-    if (!nodeId) return false;
-    const { node } = await this.send("DOM.describeNode", { nodeId });
-    if (node.backendNodeId !== target.backend || this.documentChanged) return false;
-    if (!ordinaryText) return true;
-    const attributes: string[] = node.attributes ?? [];
-    const attrs = new Map<string, string>();
-    for (let i = 0; i < attributes.length; i += 2)
-      attrs.set(attributes[i] ?? "", attributes[i + 1] ?? "");
-    return (
-      node.nodeName === "INPUT" &&
-      (attrs.get("type") ?? "text").toLowerCase() === "text" &&
-      !attrs.has("readonly") &&
-      !attrs.has("disabled")
-    );
-  }
-
-  private async dispatch({ key, target }: NonNullable<Outcome["input"]>, fixtureKey?: string) {
+  private async dispatch({ key, target }: NonNullable<Outcome["input"]>, op: Operation) {
     const page = this.win.webContents;
     if (page.isLoadingMainFrame() || this.documentChanged) return "focus_unavailable";
+    if (key === "browser.back" || key === "browser.forward") {
+      const history = page.navigationHistory;
+      const index = history.getActiveIndex() + (key === "browser.back" ? -1 : 1);
+      if (index < 0 || index >= history.length()) return "not_found";
+      const entry = history.getEntryAtIndex(index);
+      // Exclude the initial about:blank used to attach the debugger.
+      if (!entry || !/^https?:\/\//i.test(entry.url)) return "not_found";
+      history.goToIndex(index);
+      return "sent";
+    }
+    if (key === "browser.scrollToCursor") {
+      if (!target?.backend) return "unsupported_action";
+      try {
+        await page.debugger.sendCommand(
+          "DOM.scrollIntoViewIfNeeded",
+          { backendNodeId: target.backend },
+          target.sessionId,
+        );
+        return "sent";
+      } catch {
+        return "unsupported_action";
+      }
+    }
     if (key === "Focus") {
       if (!target?.backend) return "focus_unavailable";
       try {
-        await this.send("DOM.focus", { backendNodeId: target.backend });
+        await page.debugger.sendCommand(
+          "DOM.focus",
+          { backendNodeId: target.backend },
+          target.sessionId,
+        );
         return "sent";
       } catch {
         return "focus_unavailable";
       }
     }
-    if (target && !(await this.matchesFocus(target, key === "Type" || key === "End")))
+    if (key === "Drag" && target)
+      return this.record(this.reader.accept(await this.drag.perform(op.command, target)));
+    if (key === "Selection" && target)
+      return this.record(this.reader.accept(await this.selection.perform(op.command, target)));
+    const edit = key === "Edit" || key === "Type";
+    if (
+      target &&
+      (!(await this.frames.matchesFocus(target, edit)) ||
+        this.documentChanged ||
+        page.isLoadingMainFrame())
+    )
       return "focus_unavailable";
-    if (key === "Type") {
-      if (!fixtureKey || !Object.hasOwn(this.config.fixtures, fixtureKey))
-        return "permission_denied";
-      await this.send("Input.insertText", { text: this.config.fixtures[fixtureKey] });
-    } else {
-      const code = key === "Shift+Tab" ? "Tab" : key;
-      if (!Object.hasOwn(keyCodes, code)) return "unsupported_action";
-      const fields = {
-        code,
-        key: code === "Space" ? " " : code,
-        modifiers: key === "Shift+Tab" ? 8 : 0,
-        windowsVirtualKeyCode: keyCodes[code as keyof typeof keyCodes],
-      };
-      await this.send("Input.dispatchKeyEvent", {
+    if (edit && target) {
+      const outcome = await this.editor.perform(op, target);
+      return this.record(this.reader.accept(outcome));
+    }
+    const code = key.replace(/^(Shift|Control)[+]/, "");
+    if (!Object.hasOwn(keyCodes, code)) return "unsupported_action";
+    const fields = {
+      code,
+      key: code === "Space" ? " " : code,
+      modifiers: key.startsWith("Shift+") ? 8 : key.startsWith("Control+") ? 2 : 0,
+      windowsVirtualKeyCode: keyCodes[code as keyof typeof keyCodes],
+    };
+    await page.debugger.sendCommand(
+      "Input.dispatchKeyEvent",
+      {
         ...fields,
         type: code === "Enter" || code === "Space" ? "keyDown" : "rawKeyDown",
-        commands: code === "End" ? ["moveToEndOfLine"] : undefined,
+        commands: code === "End" && target?.role === "textbox" ? ["moveToEndOfLine"] : undefined,
         text: code === "Enter" ? "\r" : code === "Space" ? " " : undefined,
-      });
-      await this.send("Input.dispatchKeyEvent", { ...fields, type: "keyUp" });
-    }
+      },
+      target?.sessionId,
+    );
+    await page.debugger.sendCommand(
+      "Input.dispatchKeyEvent",
+      { ...fields, type: "keyUp" },
+      target?.sessionId,
+    );
     return "sent";
   }
 
-  async step(operation: Operation) {
+  private async step(operation: Operation) {
     const after = this.sequence;
     const keyboard = requiresInput(operation);
     if (keyboard && this.config.mode !== "test") return this.reply("permission_denied", after);
@@ -197,13 +286,27 @@ export class Driver {
     const action = this.reader.perform(operation);
     if (!action.input) return this.reply(this.record(action), after);
     if (this.config.mode !== "test") return this.reply("permission_denied", after);
-    const sent = await this.dispatch(action.input, operation.params.key);
-    if (sent !== "sent") return this.reply(sent, after);
+    const sent = await this.dispatch(action.input, operation);
+    if (
+      !["sent", "moved", "marked", "cleared", "selected", "unchanged", "end_of_group"].includes(
+        sent,
+      )
+    )
+      return this.reply(sent, after);
 
     const deadline = Date.now() + 2000;
     this.changedAt = Date.now();
+    let lastSample = 0;
     while (Date.now() < deadline) {
-      await delay(50);
+      await delay(40);
+      if (
+        !this.documentChanged &&
+        !this.win.webContents.isLoadingMainFrame() &&
+        lastSample < this.changedAt
+      ) {
+        lastSample = Date.now();
+        await this.observe();
+      }
       if (Date.now() - this.changedAt >= 150 && !this.win.webContents.isLoadingMainFrame()) break;
     }
     const updated = await this.update();
@@ -211,7 +314,7 @@ export class Driver {
       if (updated === "cursor_lost") return this.reply(updated, after);
       if (
         !this.reader.hasFocus(action.input.target) ||
-        !(await this.matchesFocus(action.input.target, false))
+        !(await this.frames.matchesFocus(action.input.target, false))
       ) {
         return this.reply("focus_unavailable", after);
       }
@@ -219,6 +322,6 @@ export class Driver {
         this.record(this.reader.perform({ command: "read.focus", params: {} }));
       return this.reply("focused", after);
     }
-    return this.reply(updated === "unchanged" ? "sent" : updated, after);
+    return this.reply(updated === "unchanged" ? sent : updated, after);
   }
 }

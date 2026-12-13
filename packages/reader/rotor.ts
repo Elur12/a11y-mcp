@@ -1,8 +1,13 @@
 import type { Item } from "../chromium/ax.js";
-import { controls, landmarks, tables } from "../roles.js";
+import { controls, dialogs, frames, landmarks, tables, widgets } from "../roles.js";
 import { matchesName, normalize, sameItem } from "./items.js";
 
-const categories = [
+const categories: {
+  id: string;
+  name: string;
+  roles?: Set<string>;
+  match?: (item: Item) => boolean;
+}[] = [
   { id: "headings", name: "Заголовки", roles: new Set(["heading"]) },
   { id: "links", name: "Ссылки", roles: new Set(["link"]) },
   { id: "landmarks", name: "Ориентиры", roles: landmarks },
@@ -10,6 +15,37 @@ const categories = [
   { id: "tables", name: "Таблицы", roles: tables },
   { id: "lists", name: "Списки", roles: new Set(["list"]) },
   { id: "images", name: "Изображения", roles: new Set(["image", "img"]) },
+  { id: "frames", name: "Фреймы", roles: frames },
+  { id: "dialogs", name: "Диалоги", roles: dialogs },
+  { id: "liveRegions", name: "Живые области", match: (i) => !!i.liveRegion },
+  { id: "articles", name: "Статьи", roles: new Set(["article"]) },
+  { id: "buttons", name: "Кнопки", roles: new Set(["button", "DisclosureTriangle"]) },
+  { id: "textFields", name: "Текстовые поля", roles: new Set(["textbox", "searchbox"]) },
+  { id: "checkboxes", name: "Флажки", roles: new Set(["checkbox", "switch"]) },
+  { id: "radioButtons", name: "Радиокнопки", roles: new Set(["radio"]) },
+  { id: "forms", name: "Формы", roles: new Set(["form"]) },
+  { id: "invalid", name: "Ошибки", match: (i) => i.invalid },
+  { id: "blockquotes", name: "Цитаты", roles: new Set(["blockquote"]) },
+  {
+    id: "visitedLinks",
+    name: "Посещённые ссылки",
+    match: (i) => i.role === "link" && i.visited === true,
+  },
+  {
+    id: "unvisitedLinks",
+    name: "Непосещённые ссылки",
+    match: (i) => i.role === "link" && i.visited === false,
+  },
+  { id: "webSpots", name: "Веб-точки", match: (i) => !!i.spot },
+  {
+    id: "autoWebSpots",
+    name: "Автоматические веб-точки",
+    match: (i) => landmarks.has(i.role) || ["heading", "article", "form"].includes(i.role),
+  },
+  { id: "widgets", name: "Виджеты", roles: widgets },
+  { id: "tabs", name: "Вкладки", roles: new Set(["tab"]) },
+  { id: "menus", name: "Меню", roles: new Set(["menu", "menubar", "MenuListPopup"]) },
+  { id: "treeItems", name: "Элементы дерева", roles: new Set(["treeitem"]) },
 ];
 
 type Params = { category?: string; direction?: string; query?: string; level?: number };
@@ -31,6 +67,42 @@ function matches(candidate: Item, preview: Item) {
 
 export class Rotor {
   private state?: State;
+  order = categories;
+  private mode = 0;
+  current(items: Item[]) {
+    const preview = this.state?.preview;
+    return preview ? items.find((i) => matches(i, preview)) : undefined;
+  }
+  direct(
+    command: string,
+    items: Item[],
+    cursor: Item | undefined,
+    describe: (item: Item) => string,
+  ): Result {
+    const step = command.endsWith("next") ? 1 : -1;
+    const change = command.startsWith("rotor.mode.");
+    if (change) this.mode = (this.mode + step + this.order.length) % this.order.length;
+    const category = this.order[this.mode];
+    if (!category) return { result: "not_found", speech: [] };
+    if (change) return say("read", category.name);
+    if (!cursor) return { result: "cursor_lost", speech: [] };
+    for (let i = items.indexOf(cursor) + step; i >= 0 && i < items.length; i += step) {
+      const target = items[i];
+      if (target && (category.roles?.has(target.role) || category.match?.(target)))
+        return { result: "moved", speech: [describe(target)], move: target };
+    }
+    return say("not_found", "Больше элементов нет");
+  }
+
+  configure(names: string[]) {
+    const entries = names.flatMap((id) => categories.filter((c) => c.id === id));
+    if (entries.length !== names.length || !entries.length)
+      return { result: "invalid_params", speech: [] };
+    this.reset();
+    this.order = entries;
+    this.mode = 0;
+    return say("configured", `Категорий ротора: ${entries.length}`);
+  }
 
   get active() {
     return this.state !== undefined;
@@ -51,8 +123,10 @@ export class Rotor {
     const { category, direction, query, level } = params;
     const step = direction === "next" ? 1 : direction === "previous" ? -1 : 0;
     let state = this.state;
-    if (command === "rotor.open") {
-      const target = categories.find((entry) => entry.id === (category ?? "headings"));
+    if (command === "item.chooser") {
+      state = { category: { id: "all", name: "Элементы", match: () => true }, query: "" };
+    } else if (command === "rotor.open") {
+      const target = this.order.find((entry) => entry.id === (category ?? this.order[0]?.id));
       if (!target) return invalid;
       state = { category: target, query: "" };
     } else if (!state) {
@@ -63,8 +137,14 @@ export class Rotor {
     } else if (command === "rotor.category") {
       if (step && category !== undefined) return invalid;
       const target = step
-        ? categories.at((categories.indexOf(state.category) + step) % categories.length)
-        : categories.find((entry) => entry.id === category);
+        ? this.order.at(
+            state.category.id === "all"
+              ? step === 1
+                ? 0
+                : -1
+              : (this.order.indexOf(state.category) + step) % this.order.length,
+          )
+        : this.order.find((entry) => entry.id === category);
       if (!target) return invalid;
       state = { category: target, query: "" };
     } else if (command === "rotor.filter") {
@@ -85,7 +165,7 @@ export class Rotor {
     // Filtering must not reveal URL or token substrings omitted from speech.
     const choices = items.filter(
       (item) =>
-        state.category.roles.has(item.role) &&
+        (state.category.roles?.has(item.role) || state.category.match?.(item)) &&
         (state.level === undefined || item.level === state.level) &&
         (!state.query || matchesName(item, state.query)),
     );

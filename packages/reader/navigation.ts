@@ -1,6 +1,14 @@
 import type { Item } from "../chromium/ax.js";
-import { arrowActions, levels, reverseLevels, singleKeys } from "../commands/quick-nav.js";
-import { controls, landmarks, tables } from "../roles.js";
+import type { Operation } from "../commands/index.js";
+import {
+  arrowActions,
+  levels,
+  reverseLevels,
+  reverseRu,
+  ruKeys,
+  singleKeys,
+} from "../commands/quick-nav.js";
+import { cells, controls, dialogs, frames, landmarks, tables, widgets } from "../roles.js";
 import { matchesName, normalize, sameItem } from "./items.js";
 
 function contents(items: Item[], container: Item) {
@@ -18,6 +26,7 @@ function contents(items: Item[], container: Item) {
 
 export class Groups {
   private stack: Item[] = [];
+  rows = true;
   private scope: Item[];
 
   constructor(private document: Item[]) {
@@ -32,6 +41,17 @@ export class Groups {
   // container in one move. Searches and the rotor may still jump into it.
   get stops() {
     const parent = this.stack.at(-1);
+    if (parent && !this.rows && tables.has(parent.role)) {
+      const rows = new Set(
+        this.scope
+          .filter((item) => item.parent === parent.id && item.role === "row")
+          .map((item) => item.id),
+      );
+      const stops = this.scope.filter(
+        (item) => cells.has(item.role) && rows.has(item.parent ?? ""),
+      );
+      if (stops.length) return stops;
+    }
     return parent ? this.scope.filter((item) => item.parent === parent.id) : this.scope;
   }
 
@@ -68,7 +88,7 @@ export class Groups {
     if (!children.length) return;
     this.stack.push(cursor);
     this.scope = children;
-    return children[0];
+    return this.stops[0];
   }
 
   exit(all: boolean) {
@@ -100,6 +120,53 @@ export class Search {
           return item.role === cursor.role;
         case "differentType":
           return item.role !== cursor.role;
+        case "frame":
+          return frames.has(item.role);
+        case "dialog":
+          return dialogs.has(item.role);
+        case "widget":
+          return widgets.has(item.role);
+        case "liveRegion":
+          return !!item.liveRegion;
+        case "invalid":
+          return item.invalid;
+        case "misspelled":
+          return item.spelling;
+        case "webSpot":
+          return item.spot;
+        case "visitedLink":
+          return item.role === "link" && item.visited;
+        case "sameLevelBlockquote":
+          return (
+            cursor.role === "blockquote" &&
+            item.role === cursor.role &&
+            item.quoteLevel === cursor.quoteLevel
+          );
+        case "bold":
+          return item.style?.bold;
+        case "italic":
+          return item.style?.italic;
+        case "underlined":
+          return item.style?.underlined;
+        case "plainText":
+          return (
+            item.role === "StaticText" &&
+            item.style &&
+            !item.style.bold &&
+            !item.style.italic &&
+            !item.style.underlined
+          );
+        case "fontChange":
+          return item.name && item.style && cursor.style && item.style.font !== cursor.style.font;
+        case "colorChange":
+          return item.name && item.style && cursor.style && item.style.color !== cursor.style.color;
+        case "styleChange":
+          return (
+            item.name &&
+            item.style &&
+            cursor.style &&
+            JSON.stringify(item.style) !== JSON.stringify(cursor.style)
+          );
         case "control":
           return controls.has(item.role);
         case "landmark":
@@ -134,6 +201,18 @@ const categories = [
   ["table", "Таблицы"],
   ["list", "Списки"],
   ["graphic", "Изображения"],
+  ["frame", "Фреймы"],
+  ["dialog", "Диалоги"],
+  ["article", "Статьи"],
+  ["liveRegion", "Живые области"],
+  ["button", "Кнопки"],
+  ["textField", "Текстовые поля"],
+  ["checkbox", "Флажки"],
+  ["radio", "Радиокнопки"],
+  ["treeitem", "Элементы дерева"],
+  ["sameType", "Тот же тип"],
+  ["StaticText", "Текст"],
+  ["invalid", "Ошибки"],
   ["text.character", "Символы"],
   ["text.word", "Слова"],
   ["text.line", "Строки"],
@@ -150,8 +229,41 @@ export class QuickNav {
   private single = false;
   private arrows = false;
   private index = 0;
+  private ru = false;
+  private custom = new Map<string, string>();
+  private binding(key: string) {
+    return (this.ru ? "ru" : "latin") + key.toLowerCase();
+  }
+  private action(subject: string, step: number): QuickAction {
+    return subject.startsWith("text.")
+      ? { command: `${subject}.${step === 1 ? "next" : "previous"}` }
+      : { subject, step };
+  }
 
-  perform(command: string, key = ""): QuickAction {
+  perform(command: string, params: Operation["params"]): QuickAction {
+    const { key = "", layout, target, single, arrows } = params;
+    if (command === "quickNav.reset") {
+      this.single = this.arrows = this.ru = false;
+      this.index = 0;
+      this.custom.clear();
+      return { result: "reset", speech: ["Быстрая навигация выключена, настройки сброшены"] };
+    }
+    if (command === "quickNav.bind" && target) {
+      this.custom.set(this.binding(key), target);
+      return { result: "configured", speech: ["Назначение клавиши изменено"] };
+    }
+    if (command === "quickNav.configure") {
+      if (layout) this.ru = layout === "ru";
+      if (single !== undefined) this.single = single;
+      if (arrows !== undefined) this.arrows = arrows;
+      if (target) this.index = categories.findIndex(([id]) => id === target);
+      return {
+        result: "configured",
+        speech: [
+          `${this.ru ? "Русская" : "Латинская"} раскладка, одноклавишная навигация ${this.single ? "включена" : "выключена"}, навигация стрелками ${this.arrows ? "включена" : "выключена"}, ${categories[this.index]?.[1]}`,
+        ],
+      };
+    }
     if (command === "quickNav.single" || command === "quickNav.arrows") {
       const mode = command === "quickNav.single" ? "single" : "arrows";
       this[mode] = !this[mode];
@@ -161,13 +273,14 @@ export class QuickNav {
         : { result: "disabled", speech: [`${name} выключена`] };
     }
     const off = { result: "quick_nav_off", speech: [] };
-    const subject = singleKeys.get(key.toLowerCase());
+    const subject =
+      this.custom.get(this.binding(key)) ?? (this.ru ? ruKeys : singleKeys).get(key.toLowerCase());
     if (subject) {
       if (!this.single) return off;
-      return { subject, step: key === key.toLowerCase() ? 1 : -1 };
+      return this.action(subject, key === key.toLowerCase() ? 1 : -1);
     }
     const level = levels.indexOf(key);
-    const reverse = reverseLevels.indexOf(key);
+    const reverse = (this.ru ? reverseRu : reverseLevels).indexOf(key);
     if (key.length === 1 && (level >= 0 || reverse >= 0)) {
       if (!this.single) return off;
       return { subject: "heading", step: level >= 0 ? 1 : -1, level: Math.max(level, reverse) + 1 };
@@ -182,10 +295,45 @@ export class QuickNav {
         (this.index + (key === "Right+Up" ? 1 : -1) + categories.length) % categories.length;
       return { result: "read", speech: [categories[this.index]?.[1] ?? ""] };
     }
-    const [target] = categories[this.index] ?? categories[0];
-    const forward = key === "Down";
-    return target.startsWith("text.")
-      ? { command: `${target}.${forward ? "next" : "previous"}` }
-      : { subject: target, step: forward ? 1 : -1 };
+    const [arrowTarget] = categories[this.index] ?? categories[0];
+    return this.action(arrowTarget, key === "Down" ? 1 : -1);
   }
+}
+
+// Compare layout boxes locally. Neither geometry nor DOM identifiers are exposed.
+export function nearby(items: Item[], cursor: Item, direction: string) {
+  const origin = cursor.bounds;
+  if (!origin) return;
+  const vertical = direction === "up" || direction === "down";
+  const sign = direction === "left" || direction === "up" ? -1 : 1;
+  const centers = (bounds: number[]) => {
+    const [x = 0, y = 0, w = 0, h = 0] = bounds;
+    return vertical
+      ? { along: y + h / 2, cross: x + w / 2, span: w }
+      : { along: x + w / 2, cross: y + h / 2, span: h };
+  };
+  const start = centers(origin);
+  let nearest: Item | undefined;
+  let distance = Infinity;
+  for (const item of items) {
+    if (
+      item === cursor ||
+      item.frameId !== cursor.frameId ||
+      !item.bounds ||
+      !item.visible ||
+      (!item.name && item.container)
+    )
+      continue;
+    const candidate = centers(item.bounds);
+    const delta = sign * (candidate.along - start.along);
+    if (delta < 1) continue;
+    const lateral = Math.abs(candidate.cross - start.cross);
+    const gap = Math.max(0, lateral - (start.span + candidate.span) / 2);
+    const score = delta + gap * 4 + lateral / 4;
+    if (score < distance) {
+      distance = score;
+      nearest = item;
+    }
+  }
+  return nearest;
 }

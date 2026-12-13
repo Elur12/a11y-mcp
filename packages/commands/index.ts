@@ -1,7 +1,33 @@
-import { arrowActions, quickKeys, singleKeys } from "./quick-nav.js";
+import { dragCommands } from "./drag.js";
+import { editCommands } from "./edit.js";
+import { arrowActions, layouts, quickKeys, quickTargets, singleKeys } from "./quick-nav.js";
+import { selectionCommands } from "./selection.js";
+import { spotCommands } from "./spots.js";
+import { tableCommands } from "./tables.js";
 
 export const profile = "vo-web-ru@1";
-export const keys = ["Tab", "Shift+Tab", "Enter", "Space", "End"] as const;
+export const keys = [
+  "Tab",
+  "Shift+Tab",
+  "Enter",
+  "Space",
+  "End",
+  "Home",
+  "Escape",
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "PageUp",
+  "PageDown",
+  "Shift+ArrowLeft",
+  "Shift+ArrowRight",
+  "Shift+ArrowUp",
+  "Shift+ArrowDown",
+  "Shift+Space",
+  "Control+Space",
+  "ContextMenu",
+] as const;
 
 export const groups = [
   "navigation",
@@ -12,6 +38,13 @@ export const groups = [
   "quickNav",
   "text",
   "search",
+  "edit",
+  "table",
+  "web",
+  "live",
+  "selection",
+  "spatial",
+  "drag",
 ] as const;
 export const categories = [
   "headings",
@@ -21,6 +54,25 @@ export const categories = [
   "tables",
   "lists",
   "images",
+  "frames",
+  "dialogs",
+  "liveRegions",
+  "articles",
+  "buttons",
+  "textFields",
+  "checkboxes",
+  "radioButtons",
+  "forms",
+  "invalid",
+  "blockquotes",
+  "visitedLinks",
+  "unvisitedLinks",
+  "webSpots",
+  "autoWebSpots",
+  "widgets",
+  "tabs",
+  "menus",
+  "treeItems",
 ] as const;
 type Group = (typeof groups)[number];
 type Params = {
@@ -29,12 +81,20 @@ type Params = {
   direction?: string;
   query?: string;
   level?: number;
+  slot?: number;
+  layout?: string;
+  single?: boolean;
+  arrows?: boolean;
+  target?: string;
+  categories?: string[];
 };
 export type Operation = { command: string; params: Params };
 
 export function requiresInput({ command, params }: Operation) {
   return (
-    catalog.some((c) => c.id === command && c.group === "keyboard") ||
+    catalog.some(
+      (c) => c.id === command && ["keyboard", "edit", "selection", "drag"].includes(c.group),
+    ) ||
     (command === "quickNav.key" && arrowActions.get(params.key ?? "") === "item.activate")
   );
 }
@@ -49,6 +109,40 @@ export function validParams({ command, params }: Operation) {
   if (direction !== undefined && !["next", "previous"].includes(direction)) return false;
   if (query !== undefined && query.length > 100) return false;
   switch (command) {
+    case "spot.clear":
+    case "spot.watch":
+    case "spot.read":
+    case "spot.set":
+    case "spot.go":
+      return (
+        only("slot") &&
+        params.slot !== undefined &&
+        Number.isInteger(params.slot) &&
+        params.slot >= 0 &&
+        params.slot <= 9
+      );
+    case "rotor.configure":
+      return (
+        only("categories") &&
+        !!params.categories?.length &&
+        new Set(params.categories).size === params.categories.length &&
+        params.categories.every((id) => categories.some((name) => id === name))
+      );
+    case "quickNav.configure":
+      return (
+        only("layout", "single", "arrows", "target") &&
+        given.length > 0 &&
+        (!params.layout || layouts.some((l) => l === params.layout)) &&
+        (!params.target || quickTargets.some((t) => t === params.target))
+      );
+    case "quickNav.bind":
+      return (
+        only("key", "target") &&
+        !!key &&
+        /^\p{Letter}$/u.test(key) &&
+        quickTargets.some((t) => t === params.target)
+      );
+    case "edit.replaceFixture":
     case "quickNav.key":
     case "keyboard.typeFixture":
     case "keyboard.press":
@@ -107,7 +201,7 @@ function directions(subject: string, shortcut?: string) {
       [key],
       "navigation",
       `Read the ${direction} ${subject} without changing keyboard focus.`,
-      `${guide}${shortcut ? "cpvokys08" : "cpvokys04"}/10/mac/27`,
+      `${guide}${subject === "frame" ? "vo27972" : shortcut ? "cpvokys08" : "cpvokys04"}/10/mac/27`,
       shortcut ? "not_found" : "end_of_group",
     );
   });
@@ -190,6 +284,273 @@ export const catalog = [
   ...directions("blockquote", "Q"),
   ...directions("sameType", "S"),
   ...directions("differentType", "D"),
+  ...directions("frame", "F"),
+  ...directions("visitedLink", "V"),
+  ...directions("sameLevelBlockquote", "W"),
+  ...directions("misspelled", "E"),
+  ...directions("bold", "B"),
+  ...directions("italic", "I"),
+  ...directions("underlined", "U"),
+  ...directions("plainText", "P"),
+  ...directions("styleChange", "C"),
+  ...directions("fontChange", "O"),
+  ...directions("colorChange", "K"),
+  ...[
+    "dialog",
+    "widget",
+    "landmark",
+    "article",
+    "liveRegion",
+    "invalid",
+    "webSpot",
+    "button",
+    "textField",
+  ].flatMap((subject) =>
+    ["next", "previous"].map((direction) =>
+      entry(
+        `find.${subject}.${direction}`,
+        [],
+        "navigation",
+        `Move to the ${direction} ${subject} within the reading scope.`,
+        search,
+        "not_found",
+      ),
+    ),
+  ),
+  entry(
+    "item.chooser",
+    ["VO+I"],
+    "rotor",
+    "Open a searchable preview of all readable items in scope. Use rotor.filter and rotor.select or cancel.",
+    navigation,
+    "not_found",
+  ),
+  entry(
+    "rotor.mode.next",
+    ["VO+Command+Right"],
+    "rotor",
+    "Advance the direct navigation category.",
+    rotor,
+    "not_found",
+  ),
+  entry(
+    "rotor.mode.previous",
+    ["VO+Command+Left"],
+    "rotor",
+    "Go back one direct navigation category.",
+    rotor,
+    "not_found",
+  ),
+  entry(
+    "rotor.move.next",
+    ["VO+Command+Down"],
+    "rotor",
+    "Move to the next item in the direct category.",
+    rotor,
+    "not_found",
+  ),
+  entry(
+    "rotor.move.previous",
+    ["VO+Command+Up"],
+    "rotor",
+    "Move to the previous item in the direct category.",
+    rotor,
+    "not_found",
+  ),
+  entry(
+    "text.word.phonetic",
+    ["VO+W+W+W"],
+    "text",
+    "Spell the current word using code words.",
+    text,
+    "not_found",
+  ),
+  entry(
+    "text.character.phonetic",
+    ["VO+C+C"],
+    "text",
+    "Read the character with a code word.",
+    text,
+    "not_found",
+  ),
+  entry(
+    "text.word.first",
+    ["VO+Shift+Home"],
+    "text",
+    "Move to the first word in visible text in scope, based on layout bounds.",
+    text,
+    "not_found",
+  ),
+  entry(
+    "text.word.last",
+    ["VO+Shift+End"],
+    "text",
+    "Move to the last word in visible text in scope, based on layout bounds.",
+    text,
+    "not_found",
+  ),
+  entry(
+    "text.lines.count",
+    ["VO+Fn+F3+F3"],
+    "text",
+    "Count lines in the accessible text at this item.",
+    text,
+    "not_found",
+  ),
+  entry(
+    "spot.set",
+    Array.from({ length: 10 }, (_, i) => `VO+Shift+${i}`),
+    "web",
+    "Store the item in params.slot (0 to 9) for this document.",
+    text,
+    "cursor_lost",
+  ),
+  entry(
+    "spot.go",
+    Array.from({ length: 10 }, (_, i) => `VO+${i}`),
+    "web",
+    "Move to a stored document hot spot using params.slot (0 to 9).",
+    text,
+    "not_found",
+  ),
+  entry(
+    "read.title",
+    [],
+    "web",
+    "Read the accessible name of the top-level document.",
+    orientation,
+    "not_found",
+  ),
+  ...["back", "forward"].map((direction) =>
+    entry(
+      `browser.${direction}`,
+      [],
+      "keyboard",
+      `Go ${direction} one entry in this run's browser history. Verify the destination after navigation.`,
+      "https://www.electronjs.org/docs/latest/api/navigation-history",
+      "not_found",
+    ),
+  ),
+  entry(
+    "browser.scrollToCursor",
+    [],
+    "keyboard",
+    "Scroll the current item into view in test mode. This may load more content.",
+    "https://chromedevtools.github.io/devtools-protocol/tot/DOM/#method-scrollIntoViewIfNeeded",
+    "unsupported_action",
+  ),
+  entry(
+    "page.statistics",
+    ["VO+Shift+VerticalLine", "VO+Shift+I"],
+    "web",
+    "Read the accessible counts of links, headings, tables, controls and frames.",
+    web,
+    "not_found",
+  ),
+  entry(
+    "read.link",
+    ["VO+Shift+U"],
+    "web",
+    "Read only the host of an HTTP(S) link. Paths, credentials, fragments and queries stay private.",
+    web,
+    "not_found",
+  ),
+  entry(
+    "read.help",
+    ["VO+Shift+H"],
+    "web",
+    "Read the accessible description of the current item.",
+    orientation,
+    "not_found",
+  ),
+  entry(
+    "read.attributes",
+    ["VO+T"],
+    "web",
+    "Read the text attributes reported for the current text run.",
+    text,
+    "not_found",
+  ),
+  entry(
+    "read.active",
+    [],
+    "web",
+    "Read the active descendant of the focused composite without moving.",
+    keyboard,
+    "not_found",
+  ),
+  entry(
+    "cursor.toActive",
+    [],
+    "web",
+    "Move the reader cursor to the active descendant of the focused widget.",
+    keyboard,
+    "not_found",
+  ),
+  entry(
+    "webSpot.toggle",
+    [],
+    "web",
+    "Add or remove a document-local spot at the current item. Find it via the webSpots rotor.",
+    rotor,
+    "cursor_lost",
+  ),
+  entry(
+    "table.group.toggle",
+    ["VO+Command+Equals"],
+    "table",
+    "Toggle row grouping inside entered tables. When off, step directly through cells.",
+    web,
+    "not_in_table",
+  ),
+  entry(
+    "live.toggle",
+    [],
+    "live",
+    "Toggle automatic live announcements for this run. Initially on.",
+    `${guide}vo34654/mac`,
+    "not_found",
+  ),
+  entry(
+    "live.current",
+    [],
+    "live",
+    "Read the latest content of the region selected in the liveRegions rotor.",
+    `${guide}vo34654/mac`,
+    "not_found",
+  ),
+  entry(
+    "rotor.configure",
+    [],
+    "rotor",
+    "Set params.categories to an ordered array of unique rotor categories. This sets the default and cycling order.",
+    rotor,
+    "invalid_params",
+  ),
+  entry(
+    "quickNav.configure",
+    [],
+    "quickNav",
+    "Set params.layout (latin or ru), params.single or params.arrows (booleans), or params.target for arrow navigation. Russian keys исршдькыецч correspond to bchilmrstwx. Shifted 1–6 use !, double quote, №, semicolon, % and colon.",
+    quick,
+    "invalid_params",
+  ),
+  entry(
+    "quickNav.bind",
+    [],
+    "quickNav",
+    "Bind params.key (one letter) to params.target in the active layout. Uppercase navigates backward.",
+    quick,
+    "invalid_params",
+  ),
+  entry(
+    "quickNav.reset",
+    [],
+    "quickNav",
+    "Restore the Latin map, clear custom keys and turn off both modes.",
+    quick,
+    "not_found",
+  ),
   entry(
     "group.enter",
     ["VO+Shift+Down"],
@@ -218,7 +579,7 @@ export const catalog = [
     "rotor.open",
     ["VO+U"],
     "rotor",
-    `Preview one item without moving. Optional params.category defaults to headings. Categories include ${categories.join(", ")}. Select or cancel to close.`,
+    `Preview one item without moving. Optional params.category defaults to the first configured category (initially headings). Categories include ${categories.join(", ")}. Select or cancel to close.`,
     rotor,
     "not_found",
   ),
@@ -256,7 +617,7 @@ export const catalog = [
   ),
   entry(
     "rotor.cancel",
-    ["Esc"],
+    ["Esc", "Fn+Tab"],
     "rotor",
     "Close the rotor without selecting.",
     rotor,
@@ -367,7 +728,7 @@ export const catalog = [
     "item.activate",
     ["VO+Space"],
     "keyboard",
-    "Activate the focused button, link or checkbox at the cursor with a key.",
+    "Activate the focused link or supported control at the cursor with Enter or Space.",
     `${guide}cpvokys07/mac`,
     "unsupported_action",
   ),
@@ -375,7 +736,7 @@ export const catalog = [
     "keyboard.press",
     [...keys],
     "keyboard",
-    "Set params.key to one listed key. Enter and Space activate supported controls. End moves to the end of a text field. Only Tab and Shift+Tab allow focus outside the cursor.",
+    "Set params.key to one listed key. Enter and Space activate supported controls. Arrow, Home, End and Page keys navigate supported widgets. Escape dismisses a focused dialog or popup. Tab and Shift+Tab move keyboard focus.",
     keyboard,
     "unsupported_action",
   ),
@@ -387,6 +748,45 @@ export const catalog = [
     "https://html.spec.whatwg.org/multipage/input.html#text-(type=text)-state-and-search-state-(type=search)",
     "unsupported_action",
   ),
+  ...spotCommands,
+  ...selectionCommands,
+  ...dragCommands,
+  entry(
+    "cursor.tracking",
+    [],
+    "navigation",
+    "Toggle automatic movement to a new keyboard focus. Input still requires matching focus.",
+    navigation,
+    "not_found",
+  ),
+  entry(
+    "cursor.wrapping",
+    [],
+    "navigation",
+    "Toggle wrapping for item.next and item.previous at scope boundaries. Initially off.",
+    navigation,
+    "not_found",
+  ),
+  ...["Up", "Down", "Left", "Right"].map((key) =>
+    entry(
+      `spatial.${key.toLowerCase()}`,
+      [`VO+${key}`],
+      "spatial",
+      `Move ${key.toLowerCase()} to a nearby visible item in the same frame and scope, based on layout.`,
+      navigation,
+      "not_found",
+    ),
+  ),
+  entry(
+    "item.contextMenu",
+    ["VO+Shift+M"],
+    "keyboard",
+    "Request a context menu on the focused element with the context-menu key. Page handling varies.",
+    navigation,
+    "focus_unavailable",
+  ),
+  ...tableCommands,
+  ...editCommands,
 ];
 
 export function searchCommands(query: string, group?: string) {

@@ -399,9 +399,64 @@ it("limits parameters to the chosen command and discovers shortcuts in context",
   expect(searchCommands("VO-Right").map((command) => command.id)).toEqual([
     "item.next",
     "text.word.next",
+    "spatial.right",
+    "table.column.next",
   ]);
   expect(searchCommands("VO-Right", "text").map((command) => command.id)).toEqual([
     "text.word.next",
   ]);
   expect(searchCommands("b").map((command) => command.id)).toEqual(["quickNav.key"]);
+});
+
+it("navigates by layout only inside the same visible document and leaves keyboard focus alone", () => {
+  const start = item("button", "Start", { bounds: [10, 10, 30, 30], visible: true });
+  const across = item("button", "Across", {
+    id: "across",
+    bounds: [80, 10, 30, 30],
+    visible: true,
+  });
+  const hidden = item("button", "Hidden", {
+    id: "hidden",
+    bounds: [50, 10, 30, 30],
+    visible: false,
+  });
+  const other = item("button", "Other frame", {
+    id: "other",
+    frameId: "child",
+    bounds: [55, 10, 30, 30],
+    visible: true,
+  });
+  const down = item("button", "Below", { id: "below", bounds: [80, 80, 30, 30], visible: true });
+  const items = [start, other, hidden, across, down];
+  const reader = new Reader(tree(items, start));
+  const run = (command: string) => reader.perform(op(command));
+  expect(run("spatial.right").speech).toEqual(["Across, кнопка"]);
+  expect(run("spatial.down").speech).toEqual(["Below, кнопка"]);
+  expect(run("spatial.up").speech).toEqual(["Across, кнопка"]);
+  expect(run("spatial.left").speech).toEqual(["Start, кнопка"]);
+  expect(run("spatial.left").result).toBe("not_found");
+  expect(run("cursor.wrapping").result).toBe("enabled");
+  expect(run("item.previous").speech).toEqual(["Below, кнопка"]);
+  expect(run("item.next").speech).toEqual(["Start, кнопка"]);
+  expect(run("cursor.tracking").result).toBe("disabled");
+  reader.refresh(tree(items, across));
+  expect(run("read.cursor").speech).toEqual(["Start, кнопка"]);
+  expect(run("read.focus").speech).toEqual(["Across, кнопка"]);
+  expect(run("item.activate").input).toBeUndefined();
+  expect(run("cursor.toFocus").speech).toEqual(["Across, кнопка"]);
+});
+
+it("tracks the zero slot across snapshots and reports changes without exposing the item handle", () => {
+  const reader = new Reader(tree([field, button]));
+  reader.perform(op("item.next"));
+  const slot = { slot: 0 };
+  expect(reader.perform({ command: "spot.set", params: slot }).result).toBe("stored");
+  expect(reader.perform({ command: "spot.watch", params: slot }).result).toBe("enabled");
+  reader.perform(op("item.first"));
+  expect(reader.refresh(tree([field, { ...button, disabled: true }])).speech).toEqual([
+    "Точка 0, Проверить, кнопка, недоступно",
+  ]);
+  expect(reader.perform({ command: "spot.go", params: slot }).speech).toEqual([
+    "Проверить, кнопка, недоступно",
+  ]);
 });
