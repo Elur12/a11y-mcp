@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { connect } from "./client.js";
 
 const page = `
+  <title>Journey planner</title>
   <main>
     <h1>Routes</h1>
     <button id="options" aria-expanded="false">Directions</button>
@@ -25,7 +26,7 @@ const page = `
     document.getElementById("redirect").onfocus = () => options.focus();
   </script>
 `;
-const detail = `<h1>North</h1><button onclick="location.reload()">Reload</button>`;
+const detail = `<title>Details</title><h1>North</h1><button onclick="location.reload()">Reload</button>`;
 
 async function scenario(
   mode: "read" | "test",
@@ -70,6 +71,23 @@ async function scenario(
 }
 
 const phrases = (reply: Record<string, unknown>) => JSON.stringify(reply.announcements);
+
+test("read the document title and traverse only the current run's page history", async () => {
+  await scenario("test", async (act) => {
+    expect(phrases(await act("read.title"))).toContain("Journey planner");
+    expect((await act("browser.back")).result).toBe("not_found");
+    await act("find.link.next");
+    expect((await act("browser.scrollToCursor")).result).toBe("sent");
+    expect((await act("focus.toCursor")).result).toBe("focused");
+    expect((await act("item.activate")).result).toBe("document_changed");
+    expect(phrases(await act("read.title"))).toContain("Details");
+    expect((await act("browser.back")).result).toBe("document_changed");
+    expect(phrases(await act("read.title"))).toContain("Journey planner");
+    expect((await act("browser.forward")).result).toBe("document_changed");
+    expect(phrases(await act("read.title"))).toContain("Details");
+    expect((await act("browser.forward")).result).toBe("not_found");
+  });
+}, 30000);
 
 test("explicit focus transfer never activates a link and the new document survives a reload", async () => {
   await scenario("test", async (act) => {
@@ -119,6 +137,9 @@ test("recover from a detached control and report a site that moves focus elsewhe
 
 test("read mode keeps focus transfer virtual", async () => {
   await scenario("read", async (act) => {
+    expect(phrases(await act("read.title"))).toContain("Journey planner");
+    for (const command of ["browser.back", "browser.forward", "browser.scrollToCursor"])
+      expect((await act(command)).result).toBe("permission_denied");
     expect(phrases(await act("find.control.next"))).toContain("Directions");
     expect((await act("focus.toCursor")).result).toBe("permission_denied");
     expect((await act("cursor.toFocus")).result).toBe("focus_unavailable");
