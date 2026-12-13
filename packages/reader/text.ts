@@ -7,6 +7,69 @@ type Span = { index: number; segment: string };
 const graphemes = new Intl.Segmenter("ru", { granularity: "grapheme" });
 const words = new Intl.Segmenter("ru", { granularity: "word" });
 const sentences = new Intl.Segmenter("ru", { granularity: "sentence" });
+const plural = new Intl.PluralRules("ru");
+// The simulated profile has a fixed spelling vocabulary across operating systems.
+const spelling: Record<string, string> = {
+  а: "Анна",
+  б: "Борис",
+  в: "Василий",
+  г: "Григорий",
+  д: "Дмитрий",
+  е: "Елена",
+  ё: "Ёлка",
+  ж: "Женя",
+  з: "Зинаида",
+  и: "Иван",
+  й: "И краткое",
+  к: "Константин",
+  л: "Леонид",
+  м: "Михаил",
+  н: "Николай",
+  о: "Ольга",
+  п: "Павел",
+  р: "Роман",
+  с: "Семён",
+  т: "Татьяна",
+  у: "Ульяна",
+  ф: "Фёдор",
+  х: "Харитон",
+  ц: "Цапля",
+  ч: "Человек",
+  ш: "Шура",
+  щ: "Щука",
+  ъ: "твёрдый знак",
+  ы: "Ы как в слове сыр",
+  ь: "мягкий знак",
+  э: "Эхо",
+  ю: "Юрий",
+  я: "Яков",
+  a: "Alfa",
+  b: "Bravo",
+  c: "Charlie",
+  d: "Delta",
+  e: "Echo",
+  f: "Foxtrot",
+  g: "Golf",
+  h: "Hotel",
+  i: "India",
+  j: "Juliett",
+  k: "Kilo",
+  l: "Lima",
+  m: "Mike",
+  n: "November",
+  o: "Oscar",
+  p: "Papa",
+  q: "Quebec",
+  r: "Romeo",
+  s: "Sierra",
+  t: "Tango",
+  u: "Uniform",
+  v: "Victor",
+  w: "Whiskey",
+  x: "X-ray",
+  y: "Yankee",
+  z: "Zulu",
+};
 const masked = (text: string) => text === "[скрыто]" || text === "[URL]";
 
 function samePassage(left: Item | undefined, right: Item) {
@@ -84,13 +147,17 @@ function choose(parts: Iterable<Span>, offset: number, step: number) {
   return previous;
 }
 
-function speak(segment: string, spell: boolean) {
-  if (spell && !masked(segment)) {
-    return Array.from(graphemes.segment(segment), (part) => part.segment).join(", ");
-  }
+function speak(segment: string, direction: string) {
+  if (masked(segment)) return segment;
   if (/^[\r\n\u2028\u2029]+$/u.test(segment)) return "новая строка";
   if (segment === "\t") return "табуляция";
-  return segment.trim() || "пробел";
+  if (!segment.trim()) return "пробел";
+  if (direction === "spell" || direction === "phonetic") {
+    return Array.from(graphemes.segment(segment), ({ segment: letter }) =>
+      direction === "spell" ? letter : (spelling[letter.normalize("NFC").toLowerCase()] ?? letter),
+    ).join(", ");
+  }
+  return segment.trim();
 }
 
 export class TextReader {
@@ -102,32 +169,52 @@ export class TextReader {
 
   perform(command: string, items: Item[], cursor: Item): Result {
     const [, unit, direction] =
-      /^text\.(word|character|line|sentence|paragraph)\.(current|next|previous|spell)$/u.exec(
+      /^text\.(word|character|line|sentence|paragraph|lines)\.(current|next|previous|spell|first|last|phonetic|count)$/u.exec(
         command,
       ) ?? [];
-    if (!unit || (direction === "spell" && unit !== "word"))
+    const edge = direction === "first" || direction === "last";
+    if (
+      !unit ||
+      !direction ||
+      (unit === "lines") !== (direction === "count") ||
+      ((edge || direction === "spell") && unit !== "word") ||
+      (direction === "phonetic" && unit !== "word" && unit !== "character")
+    )
       return { result: "unsupported_command", speech: [] };
     const start = items.findIndex((item) => item.id === cursor.id);
-    if (!samePassage(items[start], cursor)) {
+    // The cursor can be offscreen when jumping to a visible word.
+    if ((!edge || start >= 0) && !samePassage(items[start], cursor)) {
       this.reset();
       return { result: "cursor_lost", speech: [] };
     }
-    const step = direction === "previous" ? -1 : direction === "next" ? 1 : 0;
     if (!samePassage(this.position?.item, cursor)) this.reset();
-
-    for (let i = start; i >= 0 && i < items.length; ) {
+    if (direction === "count") {
+      const count = Array.from(spans("line", redact(cursor.name), cursor)).length;
+      if (!count) return { result: "not_found", speech: [] };
+      const form = plural.select(count);
+      const noun = form === "one" ? "строка" : form === "few" ? "строки" : "строк";
+      return { result: "read", speech: [`${count} ${noun}`] };
+    }
+    const step =
+      direction === "previous" || direction === "last"
+        ? -1
+        : direction === "next" || direction === "first"
+          ? 1
+          : 0;
+    const origin = direction === "first" ? 0 : direction === "last" ? items.length - 1 : start;
+    for (let i = origin; i >= 0 && i < items.length; ) {
       const item = items[i];
       if (!item) break;
       const { first, last, text, parts } = passage(unit, items, i);
       const offset =
-        i === start
+        !edge && i === start
           ? (parts[i - first]?.index ?? 0) + (this.position?.offset ?? 0)
           : step > 0
             ? -1
             : text.length;
       const span = choose(spans(unit, text, item), offset, step);
       if (span) {
-        const speech = [speak(span.segment, direction === "spell")];
+        const speech = [speak(span.segment, direction)];
         if (!step) {
           // A wider read must not move us away from a character or an inline link.
           if (
@@ -148,6 +235,6 @@ export class TextReader {
       if (!step) return { result: "not_found", speech: [] };
       i = step > 0 ? last + 1 : first - 1;
     }
-    return { result: "end_of_group", speech: [] };
+    return { result: edge ? "not_found" : "end_of_group", speech: [] };
   }
 }

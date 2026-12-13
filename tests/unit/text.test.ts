@@ -169,3 +169,88 @@ it("rejects a stale item and unregistered text operations", () => {
     "unsupported_command",
   );
 });
+
+it("reads Russian and Latin phonetics, normalizing composed letters without moving the cursor", () => {
+  const { run } = reader(item("1", "Море е\u0308лка AX7 👩🏽‍💻"));
+  expect(run("word.phonetic").speech).toEqual(["Михаил, Ольга, Роман, Елена"]);
+  expect(run("character.phonetic").speech).toEqual(["Михаил"]);
+  expect(run("word.next").speech).toEqual(["е\u0308лка"]);
+  expect(run("character.phonetic").speech).toEqual(["Ёлка"]);
+  expect(run("character.current").speech).toEqual(["е\u0308"]);
+  expect(run("word.next").speech).toEqual(["AX7"]);
+  expect(run("word.phonetic").speech).toEqual(["Alfa, X-ray, 7"]);
+  expect(run("character.next").speech).toEqual(["X"]);
+  expect(run("character.phonetic").speech).toEqual(["X-ray"]);
+  run("character.next");
+  run("character.next");
+  expect(run("character.phonetic").speech).toEqual(["пробел"]);
+  run("character.next");
+  expect(run("character.phonetic").speech).toEqual(["👩🏽‍💻"]);
+});
+
+it("finds the first and last words in the supplied viewport, including the current item", () => {
+  const { run } = reader(
+    item("a", "…"),
+    item("b", "Путь на юг"),
+    item("c", "Ещё маршрут."),
+    item("d", ""),
+  );
+  expect(run("word.last")).toMatchObject({
+    result: "moved",
+    speech: ["маршрут"],
+    move: { id: "c" },
+  });
+  expect(run("character.current").speech).toEqual(["м"]);
+  expect(run("word.first")).toMatchObject({ result: "moved", speech: ["Путь"], move: { id: "b" } });
+  run("word.next");
+  expect(run("word.first")).toEqual({ result: "moved", speech: ["Путь"] });
+  expect(run("word.current").speech).toEqual(["Путь"]);
+});
+
+it("allows an edge jump from offscreen but never treats an absent item as current", () => {
+  const text = new TextReader();
+  const offscreen = item("away", "За экраном");
+  const visible = item("seen", "В окне");
+  expect(text.perform("text.word.first", [visible], offscreen)).toMatchObject({
+    speech: ["В"],
+    move: visible,
+  });
+  expect(text.perform("text.word.last", [visible], offscreen)).toMatchObject({
+    speech: ["окне"],
+    move: visible,
+  });
+  expect(text.perform("text.word.last", [], offscreen).result).toBe("not_found");
+  expect(text.perform("text.word.first", [item("none", "…")], offscreen).result).toBe("not_found");
+  expect(text.perform("text.word.current", [visible], offscreen).result).toBe("cursor_lost");
+  expect(text.perform("text.word.first", [item("away", "Замена")], offscreen).result).toBe(
+    "cursor_lost",
+  );
+});
+
+it("does not spell, expand or divide masked data at a boundary", () => {
+  const { run } = reader(
+    item("a", "token=private", { lines: ["token=", "private"] }),
+    item("b", "https://example.test/"),
+  );
+  expect(run("word.last").speech).toEqual(["[URL]"]);
+  expect(run("word.phonetic").speech).toEqual(["[URL]"]);
+  expect(run("word.first").speech).toEqual(["[скрыто]"]);
+  expect(run("character.phonetic").speech).toEqual(["[скрыто]"]);
+  expect(run("lines.count").speech).toEqual(["1 строка"]);
+});
+
+it("counts the readable lines of a single object without changing the text position", () => {
+  const { run } = reader(
+    item("1", "Первый второй", { lines: ["Первый ", "второй"] }),
+    item("2", "а\nб\r\nв\n\nг\nд"),
+  );
+  run("word.next");
+  expect(run("lines.count")).toEqual({ result: "read", speech: ["2 строки"] });
+  expect(run("word.current").speech).toEqual(["второй"]);
+  run("line.next");
+  expect(run("lines.count").speech).toEqual(["5 строк"]);
+  expect(reader(item("a", "")).run("lines.count").result).toBe("not_found");
+  for (const command of ["word.count", "sentence.phonetic", "line.first", "lines.current"]) {
+    expect(run(command).result).toBe("unsupported_command");
+  }
+});
