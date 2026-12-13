@@ -8,6 +8,7 @@ import { redact } from "../../packages/reader/privacy.js";
 import { PageDrag } from "./drag.js";
 import { Editor } from "./edit.js";
 import type { FrameSource } from "./frames.js";
+import { LiveCapture } from "./live.js";
 import { PageSelection } from "./selection.js";
 
 const keyCodes = {
@@ -31,6 +32,7 @@ export class Driver {
   private editor: Editor;
   private selection: PageSelection;
   private drag: PageDrag;
+  private live: LiveCapture;
   private busy = false;
   private sample?: Promise<void>;
   private sampledAt = 0;
@@ -51,6 +53,7 @@ export class Driver {
     this.selection = new PageSelection(win);
     this.drag = new PageDrag(win);
     const page = win.webContents;
+    this.live = new LiveCapture(page, limits);
     let url = new URL(page.getURL());
     this.visited.add(url.href);
     const changeDocument = (next: URL) => {
@@ -119,9 +122,11 @@ export class Driver {
   private async tree() {
     for (let attempt = 0; attempt < 2; attempt++) {
       const generation = this.generation;
-      const nodes = await this.frames.nodes();
+      const { nodes, live } = await this.frames.nodes();
       if (generation !== this.generation) continue;
       const tree = snapshot(nodes, generation, this.visited);
+      tree.transient = await this.live.take(live, tree, generation);
+      if (generation !== this.generation) continue;
       this.treeLimits = tree.limited ? ["partial_tree", ...(tree.skipped ?? [])] : [];
       if (!tree.items.length) this.treeLimits.push("no_readable_items");
       return tree;

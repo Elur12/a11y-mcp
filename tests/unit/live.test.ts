@@ -187,6 +187,22 @@ it("queues short-lived events, deduplicates normalized messages, and promotes an
   expect(live.update(initial)).toEqual(quiet);
 });
 
+it("merges transient and settled announcements without leaking raw tokens or repeating them", () => {
+  const live = new LiveReader(status("1"));
+  const view = status("2");
+  view.transient = [
+    { priority: "polite", text: "Запрос token=abc123" },
+    { priority: "polite", text: "Билеты  2" },
+    { priority: "assertive", text: "Запрос token=abc123" },
+  ];
+  live.observe(view);
+  expect(live.update(status("2"))).toEqual({
+    assertive: ["Запрос [скрыто]"],
+    polite: ["Билеты 2"],
+  });
+  expect(live.update(status("2"))).toEqual(quiet);
+});
+
 it("omits field values, ignored text, hidden background alerts and disconnected AX nodes", () => {
   const view = (show: boolean) =>
     document(

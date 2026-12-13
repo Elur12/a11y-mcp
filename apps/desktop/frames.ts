@@ -1,6 +1,7 @@
 import type { WebContents } from "electron";
 import type { AXNode, Item } from "../../packages/chromium/ax.js";
 import { tableAttributes } from "../../packages/chromium/tables.js";
+import type { LiveFrame } from "./live.js";
 
 type Frame = {
   id: string;
@@ -161,7 +162,7 @@ export class FrameSource {
 
   // Local and out-of-process frames can reuse AX node ids. Include the document loader
   // so a child navigation also invalidates stale controls and rotor selections.
-  async nodes(): Promise<AXNode[]> {
+  async nodes(): Promise<{ nodes: AXNode[]; live: LiveFrame[] }> {
     await Promise.all([...this.setup]);
     const documents = new Map<string, Document>();
     const sessions = [undefined, ...this.sessions.values()];
@@ -230,7 +231,8 @@ export class FrameSource {
       }),
     );
     const main = [...documents.values()].find((doc) => !doc.session && !doc.frame.parentId);
-    if (!main) return [];
+    if (!main) return { nodes: [], live: [] };
+    const live: LiveFrame[] = [{ id: main.frame.id, loader: main.frame.loaderId }];
     for (const doc of documents.values()) {
       if (doc === main || !doc.owner) continue;
       const parent = documents.get(doc.frame.parentId ?? "");
@@ -238,6 +240,12 @@ export class FrameSource {
       const root = doc.nodes.find((n) => n.role?.value === "RootWebArea");
       if (!host || host.ignored || !root) continue;
       host.frameLoaded = true;
+      live.push({
+        id: doc.frame.id,
+        loader: doc.frame.loaderId,
+        session: doc.session,
+        host: host.nodeId,
+      });
       host.childIds = root.childIds ?? [];
       if (!host.name?.value && root.name?.value) host.name = root.name;
       for (const node of doc.nodes) if (node.parentId === root.nodeId) node.parentId = host.nodeId;
@@ -247,7 +255,7 @@ export class FrameSource {
       if (doc !== main && doc.owner)
         for (const node of doc.nodes) if (node.role?.value !== "RootWebArea") result.push(node);
     }
-    return result;
+    return { nodes: result, live };
   }
 
   // Resolve only the expected AX backend, including shadow roots and nested frames.

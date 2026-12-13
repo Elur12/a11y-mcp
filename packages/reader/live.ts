@@ -110,6 +110,7 @@ export class LiveReader {
   // focus settles. Never move the cursor or expose intermediate field state.
   observe(snapshot: Snapshot) {
     this.started = true;
+    for (const { priority, text } of snapshot.transient ?? []) this.enqueue(priority, text);
     const next = new Map<string, LiveRegion>();
     for (const region of regions(snapshot)) {
       const before = this.previous.get(region.id);

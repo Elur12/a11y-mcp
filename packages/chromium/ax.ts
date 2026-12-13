@@ -71,6 +71,7 @@ export type Item = {
 };
 
 export type Snapshot = {
+  transient?: { priority: "assertive" | "polite"; text: string }[];
   title?: string;
   items: Item[];
   focus: string | null;
