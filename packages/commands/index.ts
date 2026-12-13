@@ -6,7 +6,9 @@ import { selectionCommands } from "./selection.js";
 import { spotCommands } from "./spots.js";
 import { tableCommands } from "./tables.js";
 
-export const profile = "vo-web-ru@1";
+export const profile = "vo-web-ru@2";
+export const profiles = [profile, "vo-web-ru@1"] as const;
+export type Profile = (typeof profiles)[number];
 export const keys = [
   "Tab",
   "Shift+Tab",
@@ -580,7 +582,7 @@ export const catalog = [
     "rotor.open",
     ["VO+U"],
     "rotor",
-    `Preview one item without moving. Optional params.category defaults to the first configured category (initially headings). Categories include ${categories.join(", ")}. Select or cancel to close.`,
+    `Open the category menu, then use rotor.item with direction next to hear a result. Pass params.category to preview a result directly with position and count. Categories include ${categories.join(", ")}. Select or cancel to close.`,
     rotor,
     "not_found",
   ),

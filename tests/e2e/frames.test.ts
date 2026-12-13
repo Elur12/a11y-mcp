@@ -45,16 +45,16 @@ test("read and interact in nested frames, then revalidate a replaced frame docum
     };
     const read = async (command: string, params = {}) =>
       JSON.stringify((await run(command, params)).announcements);
-    expect(await read("find.frame.next")).toContain("Билеты, фрейм");
-    expect(await read("group.enter")).toContain("Покупка, заголовок");
-    expect(await read("rotor.open", { category: "frames" })).toContain("Подбор, фрейм");
+    expect(await read("find.frame.next")).toContain("Билеты, кадр");
+    expect(await read("group.enter")).toContain("уровень заголовка: 2, Покупка");
+    expect(await read("rotor.open", { category: "frames" })).toContain("Подбор, кадр");
     await run("rotor.select");
     expect(await read("group.enter")).toContain("Искать, кнопка");
     expect((await run("focus.toCursor")).result).toBe("focused");
     expect(await read("item.activate")).toContain("нажата");
     expect((await run("item.next")).result).toBe("end_of_group");
     await run("group.exit");
-    expect(await read("find.link.next")).toContain("Тарифы, ссылка");
+    expect(await read("find.link.next")).toContain("ссылка, Тарифы");
     expect((await run("focus.toCursor")).result).toBe("focused");
     const changed = await run("item.activate");
     expect(["cursor_lost", "focus_changed"]).toContain(changed.result);
@@ -72,11 +72,15 @@ test("read and interact in nested frames, then revalidate a replaced frame docum
 }, 35000);
 
 test("a delayed image does not hold up reading and an aria-hidden frame stays private", async () => {
+  let release: (() => void) | undefined;
   const server = createServer((req, res) => {
-    if (req.url === "/slow") return;
+    if (req.url === "/slow") {
+      release = () => res.end();
+      return;
+    }
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     res.end(
-      `<h1>Главная</h1><button>Продолжение</button><iframe tabindex="-1" aria-hidden="true" srcdoc="<h2>Скрыто</h2>"></iframe><img alt="" src="/slow">`,
+      `<h1>Главная</h1><button>Продолжение</button><iframe tabindex="-1" aria-hidden="true" srcdoc="<h2>Скрыто</h2>"></iframe><iframe title="Маршруты" srcdoc="<img alt='' src='/slow'>"></iframe>`,
     );
   });
   server.listen(0, "127.0.0.1");
@@ -114,6 +118,22 @@ test("a delayed image does not hold up reading and an aria-hidden frame stays pr
     expect(JSON.stringify(focused.announcements), JSON.stringify(focused)).toContain("Продолжение");
     expect(focused.limitations).toContain("resources_loading");
     expect(focused.limitations).not.toContain("navigation_pending");
+    const frame = async (step: number, command: string) => {
+      const state = await call("reader_step", {
+        runId: reply.runId,
+        expectedStep: step,
+        actionId: `check-${step}`,
+        command,
+      });
+      return JSON.stringify(state.announcements);
+    };
+    expect(await frame(2, "find.frame.next")).toContain("Маршруты, сайт кадр занят, кадр");
+    expect(release).toBeDefined();
+    release?.();
+    let step = 3;
+    await expect
+      .poll(() => frame(step++, "read.cursor"), { timeout: 3000 })
+      .toContain("Маршруты, кадр");
     await call("reader_finish", { runId: reply.runId });
   } finally {
     await close();

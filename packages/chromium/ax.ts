@@ -1,3 +1,4 @@
+import type { Profile } from "../commands/index.js";
 import { cells, dialogs, frames, landmarks, tables, widgets } from "../roles.js";
 import { type LiveRegion, liveRegions } from "./live.js";
 import { type TableMetadata, tableMetadata } from "./tables.js";
@@ -17,6 +18,7 @@ export type AXNode = {
   frameId?: string;
   sessionId?: string;
   frameLoaded?: boolean;
+  frameBusy?: boolean;
   attrs?: Record<string, string>;
   backendDOMNodeId?: number;
   ignored?: boolean;
@@ -66,12 +68,16 @@ export type Item = {
   range?: string;
   position?: number;
   logicalPosition?: string;
+  emptyTextInput?: boolean;
+  embeddedGraphic?: boolean;
+  frameBusy?: boolean;
   total?: number;
   readonly?: boolean;
   roleDescription?: string;
 };
 
 export type Snapshot = {
+  profile?: Profile;
   transient?: { priority: "assertive" | "polite"; text: string }[];
   title?: string;
   items: Item[];
@@ -232,6 +238,7 @@ function restrictToModals(items: Item[], modals: Map<string | undefined, Item>) 
 }
 
 type Context = {
+  insideControl?: boolean;
   logicalPosition?: string;
   muted?: boolean;
   parent?: Item;
@@ -244,8 +251,9 @@ export function snapshot(
   nodes: AXNode[],
   generation: number,
   visitedUrls: ReadonlySet<string> = new Set(),
+  profile: Profile = "vo-web-ru@2",
 ): Snapshot {
-  const result: Snapshot = { items: [], focus: null, live: new Map(), limited: false };
+  const result: Snapshot = { profile, items: [], focus: null, live: new Map(), limited: false };
   function skip(reason: "frame_skipped" | "incomplete_tree") {
     result.limited = true;
     result.skipped ??= new Set();
@@ -330,6 +338,8 @@ export function snapshot(
     };
     if (role === "StaticText" && (muted || !name || prop("editable"))) return;
     const isFocused = prop("focused") === true;
+    const graphic = role === "image" || role === "img" || role === "Canvas";
+    const captions = profile === "vo-web-ru@2";
     // Virtualized widgets may recycle a DOM node and its name for a new record.
     // Keep explicit position changes on an ancestor visible to its descendants.
     const position = [number("posinset"), number("rowindex"), number("colindex")];
@@ -342,7 +352,8 @@ export function snapshot(
       fields.has(role) ||
       namedByContents.has(role) ||
       (groups.has(role) && (name || (role !== "form" && role !== "region"))) ||
-      (name && (role === "image" || role === "img"))
+      (graphic && (name || (captions && !context.insideControl))) ||
+      (captions && prop("focusable") === true)
     ) {
       const invalid = prop("invalid");
       const level = prop("level");
@@ -356,6 +367,20 @@ export function snapshot(
         id,
         role,
         name,
+        frameBusy: node.frameBusy,
+        // Never return the input value. The caption may report that a regular
+        // writable text input is empty, without revealing anything about passwords.
+        emptyTextInput:
+          captions &&
+          attrs?.["#ordinaryText"] === "true" &&
+          ["textbox", "searchbox"].includes(role) &&
+          prop("editable") &&
+          !prop("readonly") &&
+          !prop("disabled")
+            ? !node.value?.value
+            : undefined,
+        embeddedGraphic:
+          captions && graphic && context.insideControl && !prop("focusable") ? true : undefined,
         parent: parent?.id,
         frameId: node.frameId,
         sessionId: node.sessionId,
@@ -419,6 +444,7 @@ export function snapshot(
         labels.has(`${node.frameId}:${node.backendDOMNodeId}`);
       const hideText = muted || label || (!!name && (namedByContents.has(role) || cells.has(role)));
       const childContext = {
+        insideControl: context.insideControl || namedByContents.has(role),
         logicalPosition,
         muted: hideText || role === "combobox",
         parent,

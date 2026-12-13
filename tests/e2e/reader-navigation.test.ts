@@ -80,32 +80,35 @@ function phrase(reply: Reply, text: string | RegExp, result?: string) {
 
 test("read mode navigates a filtered rotor, words and nested groups through speech alone", async () => {
   await scenario("read", async (act) => {
-    phrase(await act("rotor.open"), "Заголовки, 1 из 3, Зимний отдых, заголовок, уровень 1");
+    phrase(
+      await act("rotor.open", { category: "headings" }),
+      "Заголовки, 1 из 3, уровень заголовка: 1, Зимний отдых",
+    );
     expect((await act("item.next")).result).toBe("rotor_active");
     const preview = await act("rotor.filter", { query: "отдых", level: 2 });
-    phrase(preview, "Заголовки, 1 из 1, Летний отдых, заголовок, уровень 2");
+    phrase(preview, "Заголовки, 1 из 1, уровень заголовка: 2, Летний отдых");
     expect(await act("rotor.filter", { level: 2, query: "отдых" }, "replay")).toEqual(preview);
     const conflict = await act("rotor.filter", { level: 2, query: "путеводитель" }, "replay");
     expect(conflict.result).toBe("action_conflict");
-    phrase(await act("rotor.select"), "Летний отдых, заголовок, уровень 2", "moved");
+    phrase(await act("rotor.select"), "уровень заголовка: 2, Летний отдых", "moved");
     phrase(await act("text.word.current"), "Летний");
     phrase(await act("text.word.next"), "отдых");
     phrase(await act("text.word.spell"), "о, т, д, ы, х");
-    phrase(await act("rotor.open", { category: "links" }), "Ссылки, 1 из 2, Север, ссылка");
+    phrase(await act("rotor.open", { category: "links" }), "Ссылки, 1 из 2, ссылка, Север");
     expect((await act("rotor.cancel")).result).toBe("cancelled");
-    phrase(await act("read.cursor"), "Летний отдых, заголовок, уровень 2");
+    phrase(await act("read.cursor"), "уровень заголовка: 2, Летний отдых");
     phrase(await act("item.next"), "Пойдём к озеру.");
     phrase(await act("item.next"), /Маршруты, группа/, "moved");
     phrase(await act("group.enter"), /Пешком, группа/, "moved");
-    phrase(await act("group.enter"), /Север, ссылка/, "moved");
+    phrase(await act("group.enter"), /ссылка, Север/, "moved");
     expect((await act("item.next")).result).toBe("end_of_group");
     phrase(await act("group.exit"), /Пешком, группа/, "moved");
     phrase(await act("group.exit"), /Маршруты, группа/, "moved");
     await act("quickNav.single");
-    phrase(await act("quickNav.key", { key: "l" }), "Север, ссылка", "moved");
-    phrase(await act("quickNav.key", { key: "l" }), "Юг, ссылка", "moved");
+    phrase(await act("quickNav.key", { key: "l" }), "ссылка, Север", "moved");
+    phrase(await act("quickNav.key", { key: "l" }), "ссылка, Юг", "moved");
     await act("quickNav.arrows");
-    phrase(await act("quickNav.key", { key: "Left" }), "Север, ссылка", "moved");
+    phrase(await act("quickNav.key", { key: "Left" }), "ссылка, Север", "moved");
     expect((await act("quickNav.key", { key: "Down+Up" })).result).toBe("permission_denied");
   });
 }, 30000);
@@ -114,11 +117,11 @@ test("test mode requires matching focus for Quick Nav activation and blocks inpu
   await scenario("test", async (act) => {
     const activate = () => act("quickNav.key", { key: "Down+Up" });
     await act("quickNav.arrows");
-    phrase(await act("find.link.next"), "Север, ссылка");
+    phrase(await act("find.link.next"), "ссылка, Север");
     expect((await act("focus.toCursor")).result).toBe("focused");
     phrase(await act("find.control.next"), "Подробности, кнопка, свёрнуто");
     expect((await activate()).result).toBe("focus_unavailable");
-    phrase(await act("read.focus"), "Север, ссылка");
+    phrase(await act("read.focus"), "ссылка, Север");
     expect((await act("focus.toCursor")).result).toBe("focused");
     await act("rotor.open");
     expect((await act("keyboard.press", { key: "Tab" })).result).toBe("rotor_active");

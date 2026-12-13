@@ -86,11 +86,16 @@ function metadata(layout: Layout, width: number, height: number) {
         if (["THEAD", "TBODY", "TFOOT"].includes(strings[nodes.nodeName[parent] ?? -1] ?? ""))
           attrs["#rowgroup"] = String(nodes.backendNodeId[parent]);
       }
+      let inputType = "text";
       for (let j = 0; j < list.length; j += 2) {
         const key = strings[list[j] ?? -1];
         const value = strings[list[j + 1] ?? -1];
+        if (key === "type" && value) inputType = value.toLowerCase();
         if (key && attributes.has(key) && value !== undefined) attrs[key] = value;
       }
+      const tag = strings[nodes.nodeName[i] ?? -1];
+      if (tag === "INPUT" && ["text", "search"].includes(inputType))
+        attrs["#ordinaryText"] = "true";
       if (Object.keys(attrs).length) values.set(backend, attrs);
     }
   }
@@ -240,6 +245,11 @@ export class FrameSource {
       const root = doc.nodes.find((n) => n.role?.value === "RootWebArea");
       if (!host || host.ignored || !root) continue;
       host.frameLoaded = true;
+      // Chromium exposes loading on the child document, not its iframe host.
+      host.frameBusy = root.properties?.some(
+        (property) =>
+          property.name === "busy" && (property.value.value === true || property.value.value === 1),
+      );
       live.push({
         id: doc.frame.id,
         loader: doc.frame.loaderId,

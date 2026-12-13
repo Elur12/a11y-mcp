@@ -1,7 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { BrowserWindow } from "electron";
 import { snapshot } from "../../packages/chromium/ax.js";
-import { type Operation, requiresInput } from "../../packages/commands/index.js";
+import { type Operation, profile, requiresInput } from "../../packages/commands/index.js";
 import type { Announcement, Launch, Observation, Request } from "../../packages/protocol.js";
 import { type Outcome, Reader } from "../../packages/reader/index.js";
 import { redact } from "../../packages/reader/privacy.js";
@@ -125,7 +125,7 @@ export class Driver {
       const generation = this.generation;
       const { nodes, live } = await this.frames.nodes();
       if (generation !== this.generation) continue;
-      const tree = snapshot(nodes, generation, this.visited);
+      const tree = snapshot(nodes, generation, this.visited, this.config.profile ?? profile);
       tree.transient = await this.live.take(live, tree, generation);
       if (generation !== this.generation) continue;
       this.treeLimits = tree.limited ? ["partial_tree", ...(tree.skipped ?? [])] : [];

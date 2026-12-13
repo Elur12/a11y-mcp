@@ -5,6 +5,7 @@ import { sameItem } from "./items.js";
 import { LiveReader } from "./live.js";
 import { Groups, nearby, QuickNav, Search } from "./navigation.js";
 import { Rotor } from "./rotor.js";
+import { describe } from "./speech.js";
 import { SpotReader } from "./spots.js";
 import { TableReader } from "./tables.js";
 import { TextReader } from "./text.js";
@@ -14,103 +15,6 @@ export type Outcome = {
   speech: string[];
   input?: { key: string; target?: Item };
 };
-
-const roles: Record<string, string> = {
-  main: "основная область",
-  form: "форма",
-  banner: "баннер",
-  navigation: "навигация",
-  contentinfo: "нижний колонтитул",
-  search: "поиск",
-  complementary: "дополнительная область",
-  heading: "заголовок",
-  link: "ссылка",
-  button: "кнопка",
-  textbox: "текстовое поле",
-  searchbox: "поле поиска",
-  combobox: "поле со списком",
-  spinbutton: "счётчик",
-  checkbox: "флажок",
-  radio: "радиокнопка",
-  switch: "переключатель",
-  tab: "вкладка",
-  menuitem: "пункт меню",
-  option: "вариант",
-  image: "изображение",
-  img: "изображение",
-  region: "область",
-  group: "группа",
-  list: "список",
-  listitem: "пункт списка",
-  article: "статья",
-  blockquote: "цитата",
-  table: "таблица",
-  grid: "сетка",
-  treegrid: "древовидная таблица",
-  row: "строка",
-  cell: "ячейка",
-  gridcell: "ячейка сетки",
-  rowheader: "заголовок строки",
-  dialog: "диалог",
-  alertdialog: "диалог с предупреждением",
-  Iframe: "фрейм",
-  iframe: "фрейм",
-  IframePresentational: "фрейм",
-  tree: "дерево",
-  treeitem: "элемент дерева",
-  listbox: "список выбора",
-  menu: "меню",
-  menubar: "строка меню",
-  menuitemcheckbox: "пункт меню с флажком",
-  menuitemradio: "переключатель меню",
-  MenuListPopup: "варианты",
-  tablist: "список вкладок",
-  tabpanel: "панель вкладки",
-  radiogroup: "группа радиокнопок",
-  slider: "ползунок",
-  scrollbar: "полоса прокрутки",
-  progressbar: "индикатор выполнения",
-  meter: "индикатор",
-  toolbar: "панель инструментов",
-  DisclosureTriangle: "кнопка раскрытия",
-  feed: "лента",
-  figure: "рисунок",
-  term: "термин",
-  definition: "определение",
-  note: "примечание",
-  math: "формула",
-  directory: "каталог",
-  columnheader: "заголовок столбца",
-};
-
-function describe(item: Item): string {
-  if (item.role === "StaticText") return item.name;
-  const parts = [item.name, roles[item.role] ?? "элемент"];
-  if (!item.name && (controls.has(item.role) || item.role === "link")) parts.push("без имени");
-  if (item.modal) parts.push("модальный");
-  if (item.roleDescription) parts.push(item.roleDescription);
-  if (item.visited) parts.push("посещённая");
-  if (item.popup && item.popup !== "false" && item.role !== "combobox")
-    parts.push("всплывающее меню");
-  if (item.range) parts.push(item.range);
-  if (item.position && item.total) parts.push(`${item.position} из ${item.total}`);
-  if (item.current && item.current !== "false") parts.push("текущий элемент");
-  if (item.readonly) parts.push("только чтение");
-  if (item.level !== undefined) parts.push(`уровень ${item.level}`);
-  if (item.checked === "true") parts.push("отмечено");
-  if (item.checked === "false") parts.push("не отмечено");
-  if (item.checked === "mixed") parts.push("частично отмечено");
-  if (item.expanded !== undefined) parts.push(item.expanded ? "развёрнуто" : "свёрнуто");
-  if (item.pressed === "true") parts.push("нажата");
-  if (item.pressed === "false") parts.push("не нажата");
-  if (item.pressed === "mixed") parts.push("нажата частично");
-  if (item.selected === true) parts.push("выбрано");
-  if (item.required) parts.push("обязательное поле");
-  if (item.disabled) parts.push("недоступно");
-  if (item.invalid) parts.push("недопустимое значение");
-  if (item.description !== item.name) parts.push(item.description);
-  return parts.filter(Boolean).join(", ");
-}
 
 function silent(result: string): Outcome {
   return { result, speech: [] };
@@ -199,11 +103,12 @@ type Settings = {
   wrapping: boolean;
 };
 export class Reader {
+  private describe = (item: Item) => describe(item, this.tree.profile === "vo-web-ru@2");
   private cursor: Item | undefined;
   private last = "";
 
   private readonly groups: Groups;
-  private readonly rotor = new Rotor();
+  private readonly rotor: Rotor;
   private readonly text = new TextReader();
   private readonly search = new Search();
   private readonly quickNav: QuickNav;
@@ -232,19 +137,20 @@ export class Reader {
     settings?: Settings,
   ) {
     this.quickNav = settings?.quick ?? new QuickNav();
+    this.rotor = new Rotor(tree.profile === "vo-web-ru@2");
     if (settings) this.rotor.order = settings.order;
     this.liveEnabled = settings?.live ?? true;
     this.tracking = settings?.tracking ?? true;
     this.wrapping = settings?.wrapping ?? false;
     this.live = new LiveReader(tree);
-    this.groups = new Groups(tree.items);
+    this.groups = new Groups(tree.items, tree.profile === "vo-web-ru@2");
     this.groups.rows = settings?.rows ?? true;
     this.cursor = this.focused() ?? tree.items[0];
   }
 
   initial() {
     const initial = this.live.initial();
-    const speech = this.cursor ? [describe(this.cursor)] : [];
+    const speech = this.cursor ? [this.describe(this.cursor)] : [];
     return this.announce("read", [...new Set([...(this.liveEnabled ? initial : []), ...speech])]);
   }
 
@@ -269,11 +175,11 @@ export class Reader {
     return { result, speech };
   }
 
-  private move(item: Item, result = "moved") {
+  private move(item: Item, result = "moved", speech = [this.describe(item)]) {
     this.cursor = item;
     this.tables.reset();
     this.text.reset();
-    return this.announce(result, [describe(item)]);
+    return this.announce(result, speech);
   }
 
   private sequence(command: string, cursor: Item, items: Item[]): Outcome {
@@ -310,6 +216,8 @@ export class Reader {
       const first = items.at(step > 0 ? 0 : -1);
       if (first && first !== this.cursor) return this.move(first);
     }
+    if (!target && subject === "heading" && this.tree.profile === "vo-web-ru@2")
+      return this.announce("not_found", ["Заголовок не найден"]);
     return target ? this.move(target) : silent(subject === "item" ? "end_of_group" : "not_found");
   }
 
@@ -333,15 +241,17 @@ export class Reader {
       const direct = op.command.startsWith("rotor.move.") || op.command.startsWith("rotor.mode.");
       if (direct && this.rotor.active) return silent("rotor_active");
       const preview = direct
-        ? this.rotor.direct(op.command, items, this.cursor, describe)
-        : this.rotor.perform(op.command, op.params, items, this.cursor, describe);
+        ? this.rotor.direct(op.command, items, this.cursor, this.describe)
+        : this.rotor.perform(op.command, op.params, items, this.cursor, this.describe);
       if (preview.move) return this.move(preview.move);
       return this.announce(preview.result, preview.speech);
     }
     if (this.rotor.active) return silent("rotor_active");
 
     if (["read.fromCursor", "read.fromStart", "read.continue", "read.stop"].includes(op.command)) {
-      return this.cursor ? this.sequence(op.command, this.cursor, items) : silent("cursor_lost");
+      if (!this.cursor) return silent("cursor_lost");
+      const linear = items.filter((item) => !item.embeddedGraphic || item === this.cursor);
+      return this.sequence(op.command, this.cursor, linear);
     }
     if (!["read.cursor", "read.focus"].includes(op.command)) this.reading = undefined;
     if (command.group === "quickNav") {
@@ -378,7 +288,7 @@ export class Reader {
       const id = this.focused()?.active;
       const active = this.tree.items.find((item) => item.id === id);
       if (!active) return silent("not_found");
-      if (op.command === "read.active") return this.announce("read", [describe(active)]);
+      if (op.command === "read.active") return this.announce("read", [this.describe(active)]);
       if (!items.includes(active)) this.groups.reset();
       return this.move(active);
     }
@@ -396,7 +306,7 @@ export class Reader {
         op.params.slot,
         this.tree.items,
         this.cursor,
-        describe,
+        this.describe,
       );
       if (answer.move) {
         if (!items.includes(answer.move)) this.groups.reset();
@@ -405,7 +315,7 @@ export class Reader {
       return this.accept(answer);
     }
     if (op.command === "item.first" || op.command === "item.last") {
-      const item = this.groups.stops.at(op.command === "item.first" ? 0 : -1);
+      const item = this.groups.boundary(op.command === "item.first", this.cursor);
       return item ? this.move(item) : silent("not_found");
     }
     if (op.command === "read.focus" || op.command === "cursor.toFocus") {
@@ -416,7 +326,7 @@ export class Reader {
         return this.move(focused);
       }
       this.cursor ??= focused;
-      return this.announce("read", [describe(focused)]);
+      return this.announce("read", [this.describe(focused)]);
     }
     if (!this.cursor) return silent("cursor_lost");
     if (op.command === "live.current") {
@@ -459,8 +369,8 @@ export class Reader {
     if (command.group === "table") {
       if (op.command === "table.group.toggle") {
         if (
-          this.tables.perform("table.summary", this.tree.items, this.cursor, describe).result ===
-          "not_in_table"
+          this.tables.perform("table.summary", this.tree.items, this.cursor, this.describe)
+            .result === "not_in_table"
         )
           return silent("not_in_table");
         this.groups.rows = !this.groups.rows;
@@ -468,7 +378,7 @@ export class Reader {
           this.groups.rows ? "Группировка строк включена" : "Группировка строк выключена",
         ]);
       }
-      const result = this.tables.perform(op.command, this.tree.items, this.cursor, describe);
+      const result = this.tables.perform(op.command, this.tree.items, this.cursor, this.describe);
       if (result.move) {
         if (!items.includes(result.move)) this.groups.reset();
         this.cursor = result.move;
@@ -476,12 +386,23 @@ export class Reader {
       }
       return this.accept(result);
     }
-    if (op.command === "read.cursor") return this.announce("read", [describe(this.cursor)]);
+    if (op.command === "read.cursor") return this.announce("read", [this.describe(this.cursor)]);
     if (command.group === "groups") {
       const enter = op.command === "group.enter";
       const target = enter
         ? this.groups.enter(this.cursor)
-        : this.groups.exit(op.command === "group.exitAll");
+        : this.groups.exit(op.command === "group.exitAll", this.cursor);
+      if (target && this.tree.profile === "vo-web-ru@2") {
+        if (
+          enter &&
+          target.role === "main" &&
+          !target.name &&
+          this.tree.items.some((item) => item.id === target.parent && frames.has(item.role))
+        )
+          return this.move(target, "moved", []);
+        if (!enter && frames.has(target.role))
+          return this.move(target, "moved", [`За пределы ${this.describe(target)}`]);
+      }
       return target ? this.move(target) : silent(enter ? "not_a_group" : "not_in_group");
     }
     if (command.group === "text") {
@@ -526,8 +447,8 @@ export class Reader {
       this.reading = undefined;
       const modal = next.items.find((i) => i.id === next.modal);
       this.cursor = this.focused() ?? modal ?? current ?? next.items[0];
-      if (modal && modal !== this.cursor) speech.push(describe(modal));
-      if (this.cursor) speech.push(describe(this.cursor));
+      if (modal && modal !== this.cursor) speech.push(this.describe(modal));
+      if (this.cursor) speech.push(this.describe(this.cursor));
       result = this.cursor ? "focus_changed" : "cursor_lost";
     } else if (old && (!sameItem(current, old) || !validGroup)) {
       this.groups.reset();
@@ -538,7 +459,7 @@ export class Reader {
       result = "cursor_lost";
     } else if (!previous.items.length && next.items.length) {
       this.cursor = this.focused() ?? next.items[0];
-      if (this.cursor) speech.push(describe(this.cursor));
+      if (this.cursor) speech.push(this.describe(this.cursor));
       result = "cursor_restored";
     } else if (previous.focus !== next.focus) {
       const focused = this.focused();
@@ -551,7 +472,7 @@ export class Reader {
         }
       }
       this.cursor = this.tracking ? (focused ?? current) : current;
-      if (focused) speech.push(describe(focused));
+      if (focused) speech.push(this.describe(focused));
       result = "focus_changed";
     } else {
       this.cursor = current;
@@ -568,7 +489,7 @@ export class Reader {
           before.current !== after.current ||
           before.active !== after.active)
       ) {
-        speech.push(describe(after));
+        speech.push(this.describe(after));
         result = "state_changed";
       }
     }
@@ -583,10 +504,10 @@ export class Reader {
         beforeActive?.name !== activeItem.name ||
         beforeActive?.selected !== activeItem.selected)
     ) {
-      speech.push(describe(activeItem));
+      speech.push(this.describe(activeItem));
       if (result === "unchanged") result = "state_changed";
     }
-    speech.push(...this.numbered.update(next.items, describe));
+    speech.push(...this.numbered.update(next.items, this.describe));
     const { assertive, polite } = this.live.update(next);
     if (this.liveEnabled) {
       if (assertive.length) this.reading = undefined;

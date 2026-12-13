@@ -29,7 +29,10 @@ export class Groups {
   rows = true;
   private scope: Item[];
 
-  constructor(private document: Item[]) {
+  constructor(
+    private document: Item[],
+    private captions = false,
+  ) {
     this.scope = document;
   }
 
@@ -52,12 +55,36 @@ export class Groups {
       );
       if (stops.length) return stops;
     }
-    return parent ? this.scope.filter((item) => item.parent === parent.id) : this.scope;
+    const direct = parent ? this.scope.filter((item) => item.parent === parent.id) : this.scope;
+    // Inside a frame the unnamed main landmark does not trap linear navigation.
+    // Keep it available for explicit interaction and landmark searches.
+    if (this.captions && parent && frames.has(parent.role)) {
+      const parents = new Set([parent.id]);
+      for (const child of direct) if (child.role === "main" && !child.name) parents.add(child.id);
+      return this.scope.filter(
+        (item) => item.parent && parents.has(item.parent) && !item.embeddedGraphic,
+      );
+    }
+    return this.captions ? direct.filter((item) => !item.embeddedGraphic) : direct;
   }
 
   reset() {
     this.stack = [];
     this.scope = this.document;
+  }
+
+  boundary(first: boolean, cursor?: Item) {
+    // A heading jump may put the cursor directly inside the page's main
+    // landmark. Home still follows its current contents, including notices.
+    if (this.captions && !this.stack.length && cursor?.parent) {
+      const owner = this.scope.find((item) => item.id === cursor.parent);
+      if (owner?.role === "main" && !owner.name) {
+        return contents(this.scope, owner)
+          .filter((item) => item.parent === owner.id && !item.embeddedGraphic)
+          .at(first ? 0 : -1);
+      }
+    }
+    return this.stops.at(first ? 0 : -1);
   }
 
   refresh(items: Item[], current?: Item) {
@@ -91,9 +118,34 @@ export class Groups {
     return this.stops[0];
   }
 
-  exit(all: boolean) {
+  exit(all: boolean, cursor?: Item) {
+    const current = this.stack.at(-1);
+    // Linear movement inside a frame can implicitly enter its main landmark.
+    // Exit that landmark first, then the frame on the following request.
+    if (!all && this.captions && current && frames.has(current.role) && cursor?.parent) {
+      const byId = new Map(this.scope.map((item) => [item.id, item]));
+      let candidate = byId.get(cursor.parent);
+      while (candidate) {
+        if (candidate.role === "main" && !candidate.name && candidate.parent === current.id)
+          return candidate;
+        candidate = candidate.parent ? byId.get(candidate.parent) : undefined;
+      }
+    }
     if (all) this.stack.splice(1);
     const target = this.stack.pop();
+    // A direct jump to a frame can bypass its outer main landmark. Returning
+    // one level restores that scope, including the Home and End boundaries.
+    if (
+      !all &&
+      this.captions &&
+      target &&
+      frames.has(target.role) &&
+      !this.stack.length &&
+      target.parent
+    ) {
+      const owner = this.document.find((item) => item.id === target.parent);
+      if (owner?.role === "main" && !owner.name) this.stack.push(owner);
+    }
     const parent = this.stack.at(-1);
     this.scope = parent ? contents(this.document, parent) : this.document;
     return target;
@@ -176,7 +228,7 @@ export class Search {
         case "textField":
           return ["textbox", "searchbox"].includes(item.role);
         case "graphic":
-          return item.role === "image" || item.role === "img";
+          return item.role === "image" || item.role === "img" || item.role === "Canvas";
         case "text":
           return this.query && matchesName(item, this.query);
         case "heading":

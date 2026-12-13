@@ -14,7 +14,7 @@ const categories: {
   { id: "controls", name: "Элементы управления", roles: controls },
   { id: "tables", name: "Таблицы", roles: tables },
   { id: "lists", name: "Списки", roles: new Set(["list"]) },
-  { id: "images", name: "Изображения", roles: new Set(["image", "img"]) },
+  { id: "images", name: "Изображения", roles: new Set(["image", "img", "Canvas"]) },
   { id: "frames", name: "Фреймы", roles: frames },
   { id: "dialogs", name: "Диалоги", roles: dialogs },
   { id: "liveRegions", name: "Живые области", match: (i) => !!i.liveRegion },
@@ -51,6 +51,7 @@ const categories: {
 type Params = { category?: string; direction?: string; query?: string; level?: number };
 type Result = { result: string; speech: string[]; move?: Item };
 type State = {
+  menu?: boolean;
   category: (typeof categories)[number];
   query: string;
   level?: number;
@@ -68,6 +69,18 @@ function matches(candidate: Item, preview: Item) {
 export class Rotor {
   private state?: State;
   order = categories;
+  constructor(private captions = false) {
+    if (captions) {
+      const first = ["links", "headings", "controls", "landmarks", "frames"];
+      this.order = first
+        .flatMap((id) => categories.filter((entry) => entry.id === id))
+        .concat(categories.filter((entry) => !first.includes(entry.id)));
+    }
+  }
+
+  private title(entry: State["category"]) {
+    return this.captions && entry.id === "frames" ? "Кадры" : entry.name;
+  }
   private mode = 0;
   current(items: Item[]) {
     const preview = this.state?.preview;
@@ -84,7 +97,7 @@ export class Rotor {
     if (change) this.mode = (this.mode + step + this.order.length) % this.order.length;
     const category = this.order[this.mode];
     if (!category) return { result: "not_found", speech: [] };
-    if (change) return say("read", category.name);
+    if (change) return say("read", this.title(category));
     if (!cursor) return { result: "cursor_lost", speech: [] };
     for (let i = items.indexOf(cursor) + step; i >= 0 && i < items.length; i += step) {
       const target = items[i];
@@ -128,12 +141,12 @@ export class Rotor {
     } else if (command === "rotor.open") {
       const target = this.order.find((entry) => entry.id === (category ?? this.order[0]?.id));
       if (!target) return invalid;
-      state = { category: target, query: "" };
+      state = { category: target, query: "", menu: this.captions && category === undefined };
     } else if (!state) {
       return say("rotor_closed", "Ротор закрыт");
     } else if (command === "rotor.cancel") {
       this.reset();
-      return say("cancelled", "Ротор закрыт");
+      return say("cancelled", state.menu && cursor ? describe(cursor) : "Ротор закрыт");
     } else if (command === "rotor.category") {
       if (step && category !== undefined) return invalid;
       const target = step
@@ -146,7 +159,7 @@ export class Rotor {
           )
         : this.order.find((entry) => entry.id === category);
       if (!target) return invalid;
-      state = { category: target, query: "" };
+      state = { category: target, query: "", menu: state.menu };
     } else if (command === "rotor.filter") {
       if (level === undefined && query === undefined) return invalid;
       if (
@@ -154,13 +167,16 @@ export class Rotor {
         (state.category.id !== "headings" || !Number.isInteger(level) || level < 1 || level > 6)
       )
         return invalid;
-      state = { category: state.category, query: normalize(query ?? ""), level };
+      state = { category: state.category, query: normalize(query ?? ""), level, menu: state.menu };
     } else if (command === "rotor.item") {
       if (!step) return invalid;
     } else if (command !== "rotor.select") {
       return { result: "unsupported_command", speech: [] };
     }
     this.state = state;
+    const title = this.title(state.category);
+    if (state.menu && (command === "rotor.open" || command === "rotor.category"))
+      return say("read", `Меню «${title}»`);
 
     // Filtering must not reveal URL or token substrings omitted from speech.
     const choices = items.filter(
@@ -169,7 +185,7 @@ export class Rotor {
         (state.level === undefined || item.level === state.level) &&
         (!state.query || matchesName(item, state.query)),
     );
-    const empty = () => say("not_found", `${state.category.name}, ничего не найдено`);
+    const empty = () => say("not_found", `${title}, ничего не найдено`);
     let index = 0;
     const preview = state.preview;
     if (preview) {
@@ -199,9 +215,11 @@ export class Rotor {
     const item = choices[index];
     if (!item) return empty();
     state.preview = { ...item };
-    return say(
-      "read",
-      `${state.category.name}, ${index + 1} из ${choices.length}, ${describe(item)}`,
-    );
+    if (state.menu)
+      return say(
+        "read",
+        item.role === "heading" && item.level ? `${item.level}: ${item.name}` : describe(item),
+      );
+    return say("read", `${title}, ${index + 1} из ${choices.length}, ${describe(item)}`);
   }
 }

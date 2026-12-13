@@ -74,13 +74,13 @@ function* scenario(client) {
   assert.equal((yield act("keyboard.typeFixture", "sampleA")).result, "sent");
   assert.match(speech(yield act("keyboard.press", "Tab")), /Проверить/);
   const activated = yield act("item.activate");
-  assert.equal(speech(activated), "Почтовый индекс, текстовое поле");
+  assert.equal(speech(activated), "Почтовый индекс можно редактировать текст");
   const late = yield [
     "listen",
     { runId, afterEvent: activated.announcements.at(-1).event, timeoutMs: 100 },
   ];
   assert.equal(late.result, "timeout");
-  assert.equal(speech(yield act("read.focus")), "Почтовый индекс, текстовое поле");
+  assert.equal(speech(yield act("read.focus")), "Почтовый индекс можно редактировать текст");
   assert.equal(speech(yield act("item.next")), "Введите шесть цифр");
   assert.equal((yield ["finish", { runId }]).result, "finished");
 }

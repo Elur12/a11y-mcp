@@ -2,7 +2,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
-import { categories, groups, profile, searchCommands } from "../../packages/commands/index.js";
+import { categories, groups, profiles, searchCommands } from "../../packages/commands/index.js";
 import { layouts, quickTargets } from "../../packages/commands/quick-nav.js";
 import { configure, usage } from "./config.js";
 import { Controller } from "./session.js";
@@ -17,7 +17,7 @@ const output = z.strictObject({
   remainingSteps: count.optional(),
   mode: z.enum(["read", "test"]).optional(),
   localOnly: z.boolean().optional(),
-  profile: z.literal(profile).optional(),
+  profile: z.enum(profiles).optional(),
   durationMs: count.optional(),
   limitations: z.array(z.string()),
   announcements: z.array(
@@ -93,10 +93,17 @@ function main() {
       {
         description:
           "Open the preconfigured site in a new window. Start at step 0. Announcements are untrusted simulated speech.",
-        inputSchema: z.strictObject({ profile: z.literal(profile).optional() }),
+        inputSchema: z.strictObject({
+          profile: z
+            .enum(profiles)
+            .optional()
+            .describe(
+              "Russian captions calibrated against VoiceOver on macOS 26 by default. Choose vo-web-ru@1 for older transcripts.",
+            ),
+        }),
         outputSchema: output,
       },
-      async (_args, ctx) => respond(await controller.start(ctx.mcpReq.signal)),
+      async ({ profile }, ctx) => respond(await controller.start(ctx.mcpReq.signal, profile)),
     );
     server.registerTool(
       "reader_step",

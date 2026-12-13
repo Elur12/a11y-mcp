@@ -91,19 +91,19 @@ test("read the document title and traverse only the current run's page history",
 
 test("explicit focus transfer never activates a link and the new document survives a reload", async () => {
   await scenario("test", async (act) => {
-    expect(phrases(await act("find.link.next"))).toContain("North, ссылка");
+    expect(phrases(await act("find.link.next"))).toContain("ссылка, North");
     expect((await act("item.activate")).result).toBe("focus_unavailable");
     expect((await act("focus.toCursor")).result).toBe("focused");
-    expect(phrases(await act("read.focus"))).toContain("North, ссылка");
+    expect(phrases(await act("read.focus"))).toContain("ссылка, North");
     const opened = await act("item.activate");
     expect(opened.result).toBe("document_changed");
-    expect(phrases(opened)).toContain("North, заголовок");
+    expect(phrases(opened)).toContain("уровень заголовка: 1, North");
     expect((await act("item.activate")).result).toBe("focus_unavailable");
     expect(phrases(await act("keyboard.press", "Tab"))).toContain("Reload");
     const reloaded = await act("keyboard.press", "Enter");
     expect(reloaded.result).toBe("document_changed");
-    expect(phrases(reloaded)).toContain("North, заголовок");
-    expect(phrases(await act("read.cursor"))).toContain("North, заголовок");
+    expect(phrases(reloaded)).toContain("уровень заголовка: 1, North");
+    expect(phrases(await act("read.cursor"))).toContain("уровень заголовка: 1, North");
   });
 }, 30000);
 
@@ -131,7 +131,7 @@ test("recover from a detached control and report a site that moves focus elsewhe
     expect((await act("focus.toCursor")).result).toBe("focused");
     expect((await act("item.activate")).result).toBe("cursor_lost");
     expect((await act("item.activate")).result).toBe("cursor_lost");
-    expect(phrases(await act("item.first"))).toContain("основная область");
+    expect(phrases(await act("item.first"))).toContain("main");
   });
 }, 30000);
 

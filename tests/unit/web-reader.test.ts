@@ -39,12 +39,31 @@ const page = [
 ];
 
 describe("web orientation", () => {
+  it("uses the current first item in main when a temporary notice disappears", () => {
+    const render = (notice: boolean) =>
+      tree([
+        node("banner", "banner", ""),
+        node("m", "main", "", { childIds: notice ? ["message", "h"] : ["h"] }),
+        ...(notice ? [node("message", "StaticText", "Сервис обновляется", { parentId: "m" })] : []),
+        node("h", "heading", "Рейсы", { parentId: "m" }),
+      ]);
+    const reader = new Reader(render(true));
+    const run = command(reader);
+    run("find.heading.next");
+    expect(run("item.first").speech).toEqual(["Сервис обновляется"]);
+    run("find.heading.next");
+    reader.refresh(render(false));
+    expect(run("item.first").speech).toEqual(["Рейсы, заголовок"]);
+    expect(run("item.previous").speech).toEqual(["main"]);
+    expect(run("item.first").speech).toEqual(["баннер"]);
+  });
+
   it("counts the accessible page without moving the cursor or exposing link addresses", () => {
     const run = command(new Reader(tree(page)));
     expect(run("page.statistics").speech).toEqual([
       "Заголовков: 1, ссылок: 2, элементов управления: 3, таблиц: 1, фреймов: 1",
     ]);
-    expect(run("read.cursor").speech).toEqual(["События, заголовок, уровень 3"]);
+    expect(run("read.cursor").speech).toEqual(["уровень заголовка: 3, События"]);
     expect(run("read.link").result).toBe("not_found");
     run("find.link.next");
     expect(run("read.link")).toEqual({ result: "read", speech: ["travel.example"] });
@@ -57,7 +76,9 @@ describe("web orientation", () => {
   it("reads chooser help and host for the preview and discards a replaced match", () => {
     const reader = new Reader(tree(page));
     const run = command(reader);
-    expect(run("item.chooser").speech[0]).toMatch(/^Элементы, 1 из 8, События/);
+    expect(run("item.chooser").speech[0]).toMatch(
+      /^Элементы, 1 из 8, уровень заголовка: 3, События/,
+    );
     expect(run("rotor.filter", { query: "афиш" }).speech[0]).toContain("Афиша");
     expect(run("read.link").speech).toEqual(["travel.example"]);
     expect(run("read.help").speech).toEqual(["Открыть программу"]);
@@ -81,7 +102,7 @@ describe("web orientation", () => {
     run("webSpot.toggle");
     reader.refresh(tree(page));
     run("item.first");
-    expect(run("rotor.open", { category: "webSpots" }).speech[0]).toMatch(/1 из 2, Афиша/);
+    expect(run("rotor.open", { category: "webSpots" }).speech[0]).toMatch(/1 из 2, ссылка, Афиша/);
     expect(run("rotor.item", { direction: "next" }).speech[0]).toContain("Подробнее");
     run("rotor.select");
     expect(run("webSpot.toggle").result).toBe("removed");
@@ -96,6 +117,20 @@ describe("web orientation", () => {
 });
 
 describe("rotor categories", () => {
+  it("announces menus before items and returns to the original heading on Escape", () => {
+    const run = command(new Reader(tree(page)));
+    const next = { direction: "next" };
+    expect(run("rotor.open").speech).toEqual(["Меню «Ссылки»"]);
+    expect(run("rotor.select").result).toBe("not_found");
+    expect(run("rotor.category", next).speech).toEqual(["Меню «Заголовки»"]);
+    expect(run("rotor.item", next).speech).toEqual(["3: События"]);
+    for (const name of ["Элементы управления", "Ориентиры", "Кадры"])
+      expect(run("rotor.category", next).speech).toEqual([`Меню «${name}»`]);
+    expect(run("rotor.item", next).speech).toEqual(["Билеты, кадр"]);
+    expect(run("rotor.cancel").speech).toEqual(["уровень заголовка: 3, События"]);
+    expect(run("read.cursor").speech).toEqual(["уровень заголовка: 3, События"]);
+  });
+
   it("cycles only configured categories and filters invalid fields before matching their names", () => {
     const run = command(new Reader(tree(page)));
     expect(run("rotor.configure", { categories: ["invalid", "links", "buttons"] }).result).toBe(
@@ -104,7 +139,7 @@ describe("rotor categories", () => {
     expect(run("rotor.configure", { categories: ["links", "links"] }).result).toBe(
       "invalid_params",
     );
-    expect(run("rotor.open").speech[0]).toMatch(
+    expect(run("rotor.open", { category: "invalid" }).speech[0]).toMatch(
       /Ошибки, 1 из 1, Дата возвращения.*недопустимое значение/,
     );
     expect(run("rotor.filter", { query: "отправления" }).result).toBe("not_found");
@@ -174,12 +209,15 @@ describe("Quick Nav settings", () => {
     expect(run("quickNav.key", { key: "Down" }).speech).toEqual(["Подробнее, кнопка"]);
     expect(run("spot.go", { slot: 2 }).result).toBe("not_found");
     expect(run("live.toggle").result).toBe("enabled");
-    expect(run("rotor.open").speech[0]).toContain("Тарифы");
-    expect(run("rotor.category", { direction: "next" }).speech[0]).toContain("Дата возвращения");
-    expect(run("rotor.category", { direction: "next" }).result).toBe("not_found");
+    expect(run("rotor.open").speech).toEqual(["Меню «Таблицы»"]);
+    expect(run("rotor.item", { direction: "next" }).speech[0]).toContain("Тарифы");
+    expect(run("rotor.category", { direction: "next" }).speech).toEqual(["Меню «Ошибки»"]);
+    expect(run("rotor.item", { direction: "next" }).speech[0]).toContain("Дата возвращения");
+    run("rotor.category", { direction: "next" });
+    expect(run("rotor.item", { direction: "next" }).result).toBe("not_found");
     const fresh = command(new Reader(tree(page, 3)));
     expect(fresh("quickNav.key", { key: "b" }).result).toBe("quick_nav_off");
-    expect(fresh("rotor.open").speech[0]).toContain("Заголовки");
+    expect(fresh("rotor.open").speech[0]).toContain("Ссылки");
   });
 });
 

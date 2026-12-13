@@ -129,7 +129,9 @@ test("a native modal scopes searches and Escape returns focus to the opener", as
     await act("rotor.cancel");
     expect((await act("keyboard.press", { key: "Escape" })).speech).toContain("Настроить, кнопка");
     expect((await act("read.focus")).speech).toBe("Настроить, кнопка");
-    expect((await act("find.heading.previous")).speech).toContain("Путешествие, заголовок");
+    expect((await act("find.heading.previous")).speech).toContain(
+      "уровень заголовка: 1, Путешествие",
+    );
   });
 }, 30000);
 

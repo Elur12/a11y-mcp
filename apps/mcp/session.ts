@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { makePolicy, type Policy } from "../../packages/chromium/network.js";
-import { type Operation, profile } from "../../packages/commands/index.js";
+import { type Operation, type Profile, profile } from "../../packages/commands/index.js";
 import type { Launch, Observation, Request } from "../../packages/protocol.js";
 import { desktop } from "./desktop.js";
 
@@ -74,12 +74,12 @@ export class Controller {
     return { ...result(reply.result, run), ...reply };
   }
 
-  start(signal: AbortSignal) {
+  start(signal: AbortSignal, selected: Profile = profile) {
     return this.serialize(signal, async () => {
       if (this.run) return result("already_running", this.run);
       await this.closing;
       if (signal.aborted || this.shuttingDown) return result("disconnected");
-      const config = this.config;
+      const config = { ...this.config, profile: selected };
       let policy: Policy | undefined;
       try {
         if (!config.demo) policy = await makePolicy(config.url, config.localOnly, config.origins);
@@ -103,7 +103,7 @@ export class Controller {
       const reply = await this.request(run, { kind: "open", config, policy });
       return {
         ...reply,
-        profile,
+        profile: selected,
         mode: config.mode,
         localOnly: config.localOnly,
         durationMs: config.durationMs ?? durationMs,

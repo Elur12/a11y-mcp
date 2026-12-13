@@ -1,7 +1,8 @@
 import type { Policy } from "./chromium/network.js";
-import type { Operation } from "./commands/index.js";
+import type { Operation, Profile } from "./commands/index.js";
 
 export type Launch = {
+  profile?: Profile;
   url: string;
   demo: boolean;
   mode: "read" | "test";
