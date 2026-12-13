@@ -17,6 +17,56 @@ function root(...children: string[]): AXNode {
 }
 
 describe("Chromium AX projection", () => {
+  it("scopes nested modals to their own documents and drops the background frame's alerts", () => {
+    const modal = (id: string, children: string[], frameId?: string) => ({
+      ...node(id, "dialog", id, children),
+      properties: [property("modal", true)],
+      frameId,
+    });
+    const frame = (id: string) => ({ ...node(id, "Iframe", id, [`${id}main`]), frameLoaded: true });
+    const contents = (frameId: string) => [
+      { ...node(`${frameId}main`, "main", "hidden", [`${frameId}dialog`]), frameId },
+      modal(`${frameId}dialog`, [`${frameId}alert`], frameId),
+      { ...node(`${frameId}alert`, "alert", `${frameId} update`), frameId },
+    ];
+    const tree = snapshot(
+      [
+        root("behind", "outer"),
+        frame("behind"),
+        ...contents("behind"),
+        modal("outer", ["inside"]),
+        frame("inside"),
+        ...contents("inside"),
+      ],
+      1,
+    );
+    expect(tree.items.map((item) => item.name)).toEqual(["outer", "inside", "insidedialog"]);
+    expect(tree.items.at(-1)?.parent).toBe("1:inside");
+    expect([...tree.live.values()]).toEqual(["inside update"]);
+  });
+
+  it("excludes field-derived names and hints from alerts and reading in the same frame", () => {
+    const ref = (name: string) => ({ name, value: { relatedNodes: [{ backendDOMNodeId: 7 }] } });
+    const tree = snapshot(
+      [
+        root("field", "alert", "hint", "frame"),
+        { ...node("field", "textbox", "City"), backendDOMNodeId: 7 },
+        { ...node("alert", "alert", "private"), properties: [ref("labelledby")] },
+        {
+          ...node("hint", "button", "Details"),
+          description: { value: "private" },
+          properties: [ref("describedby")],
+        },
+        { ...node("frame", "Iframe", "Map", ["button"]), frameLoaded: true },
+        { ...node("button", "button", "Safe"), frameId: "child", properties: [ref("labelledby")] },
+      ],
+      1,
+    );
+    expect(tree.items.map((item) => item.name)).toEqual(["City", "Details", "Map", "Safe"]);
+    expect(tree.items[1]?.description).toBe("");
+    expect(tree.live.size).toBe(0);
+  });
+
   it("keeps group ancestry across transparent wrappers in flat reading order", () => {
     const tree = snapshot(
       [

@@ -1,3 +1,4 @@
+import { frames } from "../roles.js";
 import type { AXNode, Item } from "./ax.js";
 
 export type Priority = "assertive" | "polite";
@@ -73,6 +74,7 @@ export function liveRegions(
         ? { busy: false, hidden: inherited.hidden || modalFrames.has(frame) }
         : { ...inherited };
     const id = `${generation}:${key}`;
+    if (typeof role === "string" && frames.has(role) && !readable.has(id)) return;
     if (context.hidden && readable.get(id)?.modal) context.hidden = false;
     const mode = priority(node, role);
     const busy = setting(node, "busy");

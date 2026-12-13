@@ -71,6 +71,7 @@ export type Item = {
 };
 
 export type Snapshot = {
+  title?: string;
   items: Item[];
   focus: string | null;
   live: Map<string, string>;
@@ -142,10 +143,13 @@ function textLines(node: AXNode, name: string, index: Map<string, AXNode>) {
 // value. Mark ancestors once so mixed cells can be read through their children.
 function contentAncestors(nodes: AXNode[]) {
   const parents = new Map<string, string>();
+  const fieldRoots = new Set<string>();
   const mixed = new Set<string>();
-  const editable = new Set<string>();
+  const editable = new Map<string, string | null>();
   for (const node of nodes) {
-    for (const child of node.childIds ?? []) parents.set(child, node.nodeId);
+    if (fields.has(text(node.role))) fieldRoots.add(node.nodeId);
+    if (!frames.has(text(node.role)))
+      for (const child of node.childIds ?? []) parents.set(child, node.nodeId);
   }
   function mark(key: string, set: Set<string>) {
     let parent = parents.get(key);
@@ -158,10 +162,71 @@ function contentAncestors(nodes: AXNode[]) {
     if (node.ignored) continue;
     const role = text(node.role);
     const field = fields.has(role) || property(node, "editable")?.value;
-    if (field) mark(node.nodeId, editable);
+    if (field) {
+      let parent = parents.get(node.nodeId);
+      // Chromium repeats "editable" on descendants of a single input.
+      while (parent && !fieldRoots.has(parent) && editable.get(parent) !== null) {
+        editable.set(parent, editable.has(parent) ? null : node.nodeId);
+        parent = parents.get(parent);
+      }
+    }
     if (field || groups.has(role) || namedByContents.has(role)) mark(node.nodeId, mixed);
   }
   return { mixed, editable };
+}
+
+// Chromium can embed a field value in another element's computed label or hint.
+// Sanitize references before projecting either the reading order or live alerts.
+function protectFieldReferences(nodes: AXNode[], editable: Map<string, string | null>) {
+  const sensitive = new Map<string, string | null>();
+  const key = (node: AXNode, backend: number) => `${node.frameId ?? ""}:${backend}`;
+  for (const node of nodes) {
+    if (node.backendDOMNodeId === undefined) continue;
+    if (
+      fields.has(text(node.role)) ||
+      property(node, "editable")?.value ||
+      editable.has(node.nodeId)
+    )
+      // A label wrapping its own single control supplies that control's name.
+      sensitive.set(
+        key(node, node.backendDOMNodeId),
+        text(node.role) === "LabelText" ? (editable.get(node.nodeId) ?? null) : null,
+      );
+  }
+  if (!sensitive.size) return nodes;
+  return nodes.map((node) => {
+    const unsafe = (prop: string) =>
+      property(node, prop)?.relatedNodes?.some((ref) => {
+        const owner = sensitive.get(key(node, ref.backendDOMNodeId));
+        return owner !== undefined && (prop !== "labelledby" || owner !== node.nodeId);
+      });
+    const label = unsafe("labelledby");
+    const hint = unsafe("describedby");
+    if (!label && !hint) return node;
+    return {
+      ...node,
+      name: label ? undefined : node.name,
+      description: hint ? undefined : node.description,
+    };
+  });
+}
+
+function restrictToModals(items: Item[], modals: Map<string | undefined, Item>) {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const hosts = new Map<string | undefined, Item>();
+  const visible = new Set<string>();
+  return items.filter((item) => {
+    const parent = item.parent ? byId.get(item.parent) : undefined;
+    if (parent && item.frameId !== parent.frameId) hosts.set(item.frameId, parent);
+    const host = hosts.get(item.frameId);
+    if (host && !visible.has(host.id)) return false;
+    const modal = modals.get(item.frameId);
+    if (modal && modal !== item && (!parent || parent === host || !visible.has(parent.id)))
+      return false;
+    if (modal === item) item.parent = host?.id;
+    visible.add(item.id);
+    return true;
+  });
 }
 
 type Context = {
@@ -188,14 +253,16 @@ export function snapshot(
     skip("incomplete_tree");
     return result;
   }
+  result.title = text(root.name);
 
-  const index = new Map(nodes.map((node) => [node.nodeId, node]));
   const { mixed, editable } = contentAncestors(nodes);
-  const labels = new Set<number>();
+  nodes = protectFieldReferences(nodes, editable);
+  const index = new Map(nodes.map((node) => [node.nodeId, node]));
+  const labels = new Set<string>();
   for (const node of nodes) {
     if (node.ignored || !text(node.name)) continue;
     for (const ref of property(node, "labelledby")?.relatedNodes ?? []) {
-      labels.add(ref.backendDOMNodeId);
+      labels.add(`${node.frameId}:${ref.backendDOMNodeId}`);
     }
   }
 
@@ -331,7 +398,7 @@ export function snapshot(
       const label =
         (role === "LabelText" || role === "caption" || role === "Legend") &&
         node.backendDOMNodeId !== undefined &&
-        labels.has(node.backendDOMNodeId);
+        labels.has(`${node.frameId}:${node.backendDOMNodeId}`);
       const hideText = muted || label || (!!name && (namedByContents.has(role) || cells.has(role)));
       const childContext = {
         muted: hideText || role === "combobox",
@@ -350,20 +417,7 @@ export function snapshot(
   const modals = new Map<string | undefined, Item>();
   for (const item of result.items) if (item.modal) modals.set(item.frameId, item);
   if (modals.size) {
-    const blocked = new Set<string>();
-    const allowed = new Set([...modals.values()].map((item) => item.id));
-    result.items = result.items.filter((item) => {
-      if (item.parent && allowed.has(item.parent)) allowed.add(item.id);
-      if (
-        (item.parent && blocked.has(item.parent) && !allowed.has(item.id)) ||
-        (modals.has(item.frameId) && !allowed.has(item.id))
-      ) {
-        blocked.add(item.id);
-        return false;
-      }
-      if (item.parent && blocked.has(item.parent)) item.parent = undefined;
-      return true;
-    });
+    result.items = restrictToModals(result.items, modals);
     result.modal = modals.get(root.frameId)?.id;
   }
   const visible = new Set(result.items);
