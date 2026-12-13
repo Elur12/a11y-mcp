@@ -3,7 +3,13 @@ import { redact } from "./privacy.js";
 
 // AX objects are rebuilt every step. An ordinal or label alone cannot identify a target.
 export function sameItem(a: Item | undefined, b: Item) {
-  return a?.id === b.id && a.role === b.role && a.backend === b.backend && a.name === b.name;
+  return (
+    a?.id === b.id &&
+    a.role === b.role &&
+    a.backend === b.backend &&
+    a.name === b.name &&
+    a.logicalPosition === b.logicalPosition
+  );
 }
 
 export function normalize(text: string) {

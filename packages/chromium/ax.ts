@@ -65,6 +65,7 @@ export type Item = {
   orientation?: string;
   range?: string;
   position?: number;
+  logicalPosition?: string;
   total?: number;
   readonly?: boolean;
   roleDescription?: string;
@@ -231,6 +232,7 @@ function restrictToModals(items: Item[], modals: Map<string | undefined, Item>) 
 }
 
 type Context = {
+  logicalPosition?: string;
   muted?: boolean;
   parent?: Item;
   quoteLevel?: number;
@@ -328,6 +330,12 @@ export function snapshot(
     };
     if (role === "StaticText" && (muted || !name || prop("editable"))) return;
     const isFocused = prop("focused") === true;
+    // Virtualized widgets may recycle a DOM node and its name for a new record.
+    // Keep explicit position changes on an ancestor visible to its descendants.
+    const position = [number("posinset"), number("rowindex"), number("colindex")];
+    const logicalPosition = position.some(Boolean)
+      ? `${context.logicalPosition ?? ""}/${position.join(":")}`
+      : context.logicalPosition;
     if (
       isFocused ||
       role === "StaticText" ||
@@ -376,7 +384,8 @@ export function snapshot(
           ? text(property(node, "valuetext")) ||
             (typeof node.value?.value === "number" ? String(node.value.value) : undefined)
           : undefined,
-        position: number("posinset"),
+        position: position[0],
+        logicalPosition,
         total: number("setsize"),
         readonly: prop("readonly") === true,
         roleDescription: attr("roledescription"),
@@ -410,6 +419,7 @@ export function snapshot(
         labels.has(`${node.frameId}:${node.backendDOMNodeId}`);
       const hideText = muted || label || (!!name && (namedByContents.has(role) || cells.has(role)));
       const childContext = {
+        logicalPosition,
         muted: hideText || role === "combobox",
         parent,
         paragraph,

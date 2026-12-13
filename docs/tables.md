@@ -24,6 +24,37 @@ transfer focus with `focus.toCursor`, and confirm with `read.focus` before
 using `item.activate` in test mode. Check the header and data again afterward.
 A declared sort order alone cannot establish that the rows changed order.
 
+## Loading another window of rows
+
+Some sites expose only a few rows or list items at a time. In test mode, place
+the virtual cursor on the grid, list or an item inside it. Use one of these
+commands from the `keyboard` group without parameters.
+
+| Command | Effect |
+| --- | --- |
+| `scroll.pageDown`, `scroll.pageUp` | Scroll one visible page down or up |
+| `scroll.start`, `scroll.end` | Scroll to the top or the current bottom |
+
+These commands scroll the nearest vertical scroll area in the cursor’s
+document. At its edge, `end_of_group` leaves the outer page in place.
+The [browser scroll operation](https://developer.mozilla.org/en-US/docs/Web/API/Element/scrollTo)
+uses the area's own dimensions. It sends no keystrokes or focus changes.
+The site can still respond by loading content, changing focus or recycling rows.
+
+1. Use `find.table.next` and `table.summary`. Check a rendered row with
+   `table.cell.first` and remember its announced index.
+2. Try `scroll.pageDown`. A `moved` result confirms scrolling. If the current
+   row was replaced or reused for a different index, `cursor_lost` can occur.
+   Recover with `item.first` and search for the grid again.
+3. Use `table.cell.first` or `find.text` again to verify what became available.
+   For delayed updates, listen with `reader_listen` and repeat the search.
+
+When a feed grows on demand, its current bottom can change after each scroll.
+The reader never loops to fetch the entire feed. Sites that require custom
+wheel gestures, canvas interactions or a separate “Load more” button may
+need another action. Scrolling does not access hidden data or reveal rows that
+the site has yet to expose to accessibility APIs.
+
 ## Dragging a column
 
 In test mode, call `drag.mark` on a visible column header with explicit
@@ -48,3 +79,5 @@ inferred from reading order can miss spans or gaps.
 [Unit tests](../tests/unit/tables.test.ts) exercise spans, nested tables,
 explicit headers and sparse indexes. The [Electron test](../tests/e2e/tables.test.ts)
 covers a real header button, an input with a suppressed value and an ARIA grid.
+The [scroll tests](../tests/e2e/scroll.test.ts) exercise a grid that reuses
+rows, a growing list, isolated frame scrolling and read-mode restrictions.

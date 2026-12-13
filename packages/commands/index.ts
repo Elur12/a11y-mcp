@@ -1,6 +1,7 @@
 import { dragCommands } from "./drag.js";
 import { editCommands } from "./edit.js";
 import { arrowActions, layouts, quickKeys, quickTargets, singleKeys } from "./quick-nav.js";
+import { scrollCommands } from "./scroll.js";
 import { selectionCommands } from "./selection.js";
 import { spotCommands } from "./spots.js";
 import { tableCommands } from "./tables.js";
@@ -751,6 +752,7 @@ export const catalog = [
   ...spotCommands,
   ...selectionCommands,
   ...dragCommands,
+  ...scrollCommands,
   entry(
     "cursor.tracking",
     [],

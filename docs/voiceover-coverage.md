@@ -32,6 +32,7 @@ are listed here by task, with both directions on the same row.
 | Summarize a page | `page.statistics` | partial | Counts the accessible items the reader can reach. Omitted frames or modal content affect totals. |
 | Read the window title | `read.title` | partial | Reads the top document's accessible name. |
 | Return to a page or reveal the current item | `browser.{back,forward,scrollToCursor}` | partial | Browser helpers in test mode. History belongs to the current run. Scrolling may load new content. |
+| Page through virtual lists and grids | `scroll.{pageDown,pageUp,start,end}` | partial | The nearest vertical scroll area within the same document. Requires test mode. The site decides when to render rows. |
 | Change table grouping | `table.group.toggle` | simulated | Switch between rows and individual cells when interacting with a table. |
 | Toggle single-key navigation | `quickNav.single` | simulated | Independent of the arrow-key mode. |
 

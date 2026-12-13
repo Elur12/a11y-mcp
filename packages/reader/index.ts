@@ -355,7 +355,7 @@ export class Reader {
       return this.tree.title ? this.announce("read", [this.tree.title]) : silent("not_found");
     if (op.command === "browser.back" || op.command === "browser.forward")
       return { ...silent("input"), input: { key: op.command } };
-    if (op.command === "browser.scrollToCursor")
+    if (op.command === "browser.scrollToCursor" || op.command.startsWith("scroll."))
       return this.cursor
         ? { ...silent("input"), input: { key: op.command, target: this.cursor } }
         : silent("cursor_lost");

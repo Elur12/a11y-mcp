@@ -9,6 +9,7 @@ import { PageDrag } from "./drag.js";
 import { Editor } from "./edit.js";
 import type { FrameSource } from "./frames.js";
 import { LiveCapture } from "./live.js";
+import { scrollPage } from "./scroll.js";
 import { PageSelection } from "./selection.js";
 
 const keyCodes = {
@@ -223,6 +224,7 @@ export class Driver {
         return "unsupported_action";
       }
     }
+    if (key.startsWith("scroll.") && target) return scrollPage(this.win, key, target);
     if (key === "Focus") {
       if (!target?.backend) return "focus_unavailable";
       try {
